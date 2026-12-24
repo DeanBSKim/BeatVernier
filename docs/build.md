@@ -1,0 +1,51 @@
+# 소스에서 빌드하기
+
+[프로젝트 소개](../README.md) · [사용법](guide.md) · [검증 절차](validation.md)
+
+## Windows x64 독립 앱
+
+[한국어 테스트 안내](../windows/START-HERE-KO.txt)와 [피드백 양식](../windows/FEEDBACK-KO.txt)을 참고한다. Windows 10·11 x64용 테스트 빌드는 공통 분석 코어와 픽셀 화면을 사용한다. Win32 GDI와 WASAPI 공유 모드로 실행하며 입력은 Live 측정 시에만 연다. 화면 메뉴에서 장치와 1배 또는 2배 크기를 선택한다. 소리 출력, ASIO, Windows 플러그인은 포함하지 않는다.
+
+실행 시 자동 검사 후 F8로 이상 시점을 표시하고 F9로 해당 실행의 로그 폴더를 연다. 로그는 `%LOCALAPPDATA%\BeatVernier\Logs` 아래에 생성된다. 원음은 저장하지 않으며 파일은 자동 전송되지 않는다. Linux에서는 이 로그 기능을 사용하지 않는다.
+
+Visual Studio 2022의 C++ 데스크톱 개발 도구, Windows SDK, CMake 3.24 이상을 설치한 뒤 프로젝트 루트에서 아래 명령을 실행한다. 이 경로는 아직 실제 Windows에서 검증하지 않았다. 별도 iPlug2 다운로드가 필요하지 않다.
+
+```powershell
+cmake -S . -B build/win -G "Visual Studio 17 2022" -A x64
+cmake --build build/win --config MinSizeRel
+ctest --test-dir build/win -C MinSizeRel --output-on-failure
+.\build\win\out\MinSizeRel\BeatVernier.exe
+```
+
+Windows x64 테스트 파일은 MinGW-w64 GCC 14의 POSIX 스레드 버전으로 크로스 컴파일했다. Wine 10에서 자동 검사와 가상 입력으로 기동 및 중지, 로그 생성을 확인했다. 네이티브 Windows와 실제 오인페 및 Visual Studio 빌드는 아직 미검증이다.
+
+```sh
+cmake -S . -B build/win64 -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_SYSTEM_NAME=Windows \
+  -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix \
+  -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres
+cmake --build build/win64
+```
+
+## Linux 빌드
+
+검증한 환경은 Debian 13 x86_64, GCC 14.2, CMake 3.31.6, Ninja 1.13.2, X11(TrueColor 24/32비트)이다. 픽셀 편집기는 XCB로 변경된 영역만 전송한다. 독립 앱의 메뉴와 환경설정은 iPlug2의 기본 UI를 유지해 GTK 및 GL 라이브러리가 여전히 필요하다. 프로젝트 루트에서 실행한다.
+
+```sh
+sudo apt-get install build-essential cmake ninja-build pkg-config python3 \
+  libgtk-3-dev libfreetype-dev libfontconfig-dev libasound2-dev \
+  libjack-jackd2-dev libpulse-dev libgl-dev libx11-dev libx11-xcb-dev \
+  libxcb1-dev libxi-dev libxext-dev libxrender-dev libxrandr-dev \
+  libxfixes-dev libxcursor-dev
+cmake -S . -B build/pixel -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel
+cmake --build build/pixel -j4
+ctest --test-dir build/pixel -V
+./build/pixel/out/BeatVernier
+```
+
+첫 구성 시 codeload.github.com에서 iPlug2 및 SDK 소스를 받아 SHA-256을 확인한다. 이미 SDK가 구성된 iPlug2를 사용하려면 CMake에 `-DIPLUG2_DIR=/absolute/path/to/iPlug2`를 전달한다. 다른 SDK 리비전으로 변경할 때는 새 빌드 디렉터리를 사용한다.
+
+출력은 `build/pixel/out/`에 생성된다. 바이너리 묶음에서는 압축을 풀고 `./BeatVernier`를 실행한다. CLAP은 `BeatVernier.clap` 파일을, VST3는 `BeatVernier.vst3` 디렉터리 전체를 사용한다. DAW에 자동으로 설치하지 않는다. 1배와 2배 빌드는 같은 플러그인 ID를 쓰므로 둘 중 한 버전만 설치한다.
+
+- 픽셀 크기는 빌드할 때 `-DBV_SCALE=1`부터 `-DBV_SCALE=6`까지 정수로 지정한다. 기본 1배는 640×360, 2배는 1280×720이다. 실행 중 크기 조절은 지원하지 않는다.
+- 기존 NanoVG UI는 별도 빌드 디렉터리에서 `-DBV_PIXEL=OFF`를 지정한다. 이때만 독립 앱과 CLAP 파일 옆에 각자의 `.resources` 폴더를 유지한다.
+- macOS 빌드와 패키지는 미검증이다. AU는 지원하지 않는다.

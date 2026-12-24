@@ -1,0 +1,125 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <numbers>
+
+namespace bv {
+// Keep the level estimate and leading edge independent for each band.
+// A loud low-frequency tail must not raise the gate for a short transient.
+class OnsetDetector {
+  struct Channel {
+    float bass = 0;
+    bool aboveGate = false, possibleNull = false;
+    std::array<float, 2> first{}, second{};
+  } channels[2];
+
+  struct Band {
+    float background = 0;
+    std::int64_t candidate = -1;
+    bool armed = true;
+
+    float threshold(float gate) const { return std::max(gate, 3.5f * background); }
+
+    std::int64_t update(float value, float gate, float follow, std::int64_t now, bool blocked) {
+      const float adaptive = 3.5f * background;
+      const float limit = threshold(gate);
+      background += follow * (value - background);
+      if (background < 1e-20f) background = 0;
+      if (value < 0.5f * limit) armed = true;
+      // A sinusoid's peaks are about 1.57 times its rectified mean.
+      // Keep those peaks out of the lookback, even under a weak attack.
+      if (blocked || !armed || value < std::max(0.35f * gate, 0.55f * adaptive)) {
+        candidate = -1;
+        return -1;
+      }
+      if (candidate < 0) candidate = now;
+      return value >= limit ? candidate : -1;
+    }
+  } wide, transient;
+
+  int lookback = 0;
+  std::int64_t nextAllowed = 0, lastAbove = -1;
+  float gate = 0, follow = 0, lowpass = 0;
+
+  struct HighPass {
+    float norm, a1, a2;
+    void setup(float k, float damping) {
+      norm = 1 / (1 + damping*k + k*k);
+      a1 = 2 * (k*k - 1) * norm;
+      a2 = (1 - damping*k + k*k) * norm;
+    }
+    float step(float x, std::array<float, 2>& z) const {
+      float y = norm*x + z[0];
+      z[0] = z[1] - 2*norm*x - a1*y;
+      z[1] = norm*x - a2*y;
+      if (std::abs(z[0]) < 1e-20f) z[0] = 0;
+      if (std::abs(z[1]) < 1e-20f) z[1] = 0;
+      return y;
+    }
+  } hp1{}, hp2{};
+
+  static float filter(float x, float& state, float coefficient) {
+    state += coefficient * (x - state);
+    if (std::abs(state) < 1e-20f) state = 0;
+    return state;
+  }
+
+public:
+  void reset(int hz, int gateDb) {
+    *this = OnsetDetector{};
+    gate = std::pow(10.f, gateDb / 20.f);
+    follow = 1.f / (0.020f * hz);
+    lowpass = 1.f - std::exp(-(2 * std::numbers::pi_v<float> * 100.f) / hz);
+    // Fourth-order Butterworth high-pass, expressed as two biquads.
+    // This parallel path is for detection only. Never filter the host output.
+    const float k = std::tan(std::numbers::pi_v<float> * 320.f / hz);
+    hp1.setup(k, 1.847759f);
+    hp2.setup(k, 0.765367f);
+    lookback = hz / 500;
+  }
+
+  template<class T>
+  std::int64_t detect(T* const* in, int count, int i, std::int64_t now, int holdoff, float& peak) {
+    float level = 0, edge = 0;
+    bool recovered = false;
+    const bool blocked = now < nextAllowed;
+    for (int ch = 0; ch < std::min(count, 2); ++ch) {
+      float x = static_cast<float>(in[ch][i]);
+      const bool finite = std::isfinite(x);
+      if (!finite) x = 0;
+      peak = std::max(peak, std::abs(x));
+      auto& channel = channels[ch];
+      const float low = filter(x, channel.bass, lowpass);
+      const float high = hp2.step(hp1.step(x, channel.first), channel.second);
+      // A cut to silence also excites the filters. Only accept an edge
+      // cancelled by opposite polarity if this channel rebounds immediately.
+      const bool wasAbove = channel.aboveGate;
+      channel.aboveGate = std::abs(x) >= gate;
+      if (channel.aboveGate) lastAbove = now;
+      recovered |= channel.possibleNull && channel.aboveGate;
+      channel.possibleNull = false;
+      if (std::abs(x) < 0.35f * gate) {
+        channel.possibleNull = wasAbove && finite && !blocked && transient.armed &&
+          std::abs(high) >= transient.threshold(gate);
+        continue;
+      }
+      level = std::max(level, std::abs(x - 0.75f * low));
+      edge = std::max(edge, std::abs(high));
+    }
+    const auto broadAt = wide.update(level, gate, follow, now, blocked);
+    const auto edgeAt = transient.update(edge, gate, follow, now, blocked);
+    // Filtering can overshoot the raw level. Do not confirm a hit on
+    // sub-gate noise. Allow one millisecond for polarity cancellation.
+    if (!recovered && broadAt < 0 && edgeAt < 0) return -1;
+    if (blocked || lastAbove < 0 || now-lastAbove > lookback/2) return -1;
+    wide.armed = transient.armed = false;
+    wide.candidate = transient.candidate = -1;
+    nextAllowed = now + holdoff;
+    if (recovered) return now - 1;
+    return std::max(edgeAt >= 0 ? edgeAt : broadAt, now - lookback);
+  }
+};
+} // namespace bv
