@@ -1,6 +1,6 @@
 # BeatVernier 0.7.0 macOS 빌드 키트
 
-macOS 12 이상 및 최신 Xcode Command Line Tools가 필요합니다. Apple Silicon과 Intel용 코드를 한 앱에 담습니다. 이 키트에는 소스와 빌드 스크립트가 들어 있습니다. Mac에서의 빌드와 하드웨어 동작은 검증 전입니다.
+macOS 12 이상 및 최신 Xcode Command Line Tools가 필요합니다. Apple Silicon과 Intel용 코드를 한 앱에 담습니다. 이 키트에는 소스와 빌드 스크립트가 들어 있습니다. GitHub의 macOS 실행기에서 컴파일과 로컬 서명을 확인했습니다. 실제 마이크와 오인페 동작은 검증 전입니다.
 
 1. 압축을 풀고 터미널에서 압축을 푼 폴더로 이동합니다. 개발 도구가 없다면 `xcode-select --install`로 설치합니다.
 2. `bash macos/build.command`를 실행합니다. 컴파일 후 로컬 서명과 두 아키텍처 확인을 거쳐 Finder에서 `build/mac/BeatVernier.app`을 선택합니다. Apple 공증을 거치지 않은 로컬 빌드입니다.

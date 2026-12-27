@@ -10,6 +10,6 @@ xcrun clang++ -std=c++20 -mmacosx-version-min=12.0 -arch arm64 -arch x86_64 -Os 
   -Wl,-dead_strip -o "$app/Contents/MacOS/BeatVernier"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
-lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/BeatVernier"
+lipo "$app/Contents/MacOS/BeatVernier" -verify_arch arm64 x86_64
 ditto -c -k --keepParent "$app" build/mac/BeatVernier-macOS.zip
 if [[ -z "${CI:-}" ]]; then open -R "$app"; fi

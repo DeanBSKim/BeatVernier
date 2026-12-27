@@ -30,7 +30,7 @@
 |---|---|---|
 | [Windows 10·11 x64 독립 앱](windows/START-HERE-KO.txt) | 설정 → 오디오에서 제조사 ASIO 또는 WASAPI 선택. 베이스는 DI, 노트북 마이크는 MIC 선택 | Scarlett Solo 4세대에서 이전 버전의 모니터링과 클릭 확인. 0.7은 가상 ASIO 시험 통과 |
 | [Windows REAPER · BeatVernier Click](windows/Click-KO.txt) | REAPER를 닫고 Click 패키지의 `Install-VST3.cmd` 실행. 트랙에서 녹음 대기와 입력 모니터링을 켜고 FX에 **BeatVernier Click** 추가 | 0.6.3의 자체 클릭은 REAPER 사용자 확인. 0.7은 시험용 VST3 호스트에서 확인 |
-| [macOS 12 이상 독립 앱](macos/README-KO.md) | Xcode Command Line Tools 설치 후 저장소 루트에서 `bash macos/build.command` 실행. 입출력이 한 장치에 있는 오인페 권장 | Cocoa·CoreAudio 구현과 Universal 빌드 스크립트 제공. 이 버전의 Mac 실기 확인은 남아 있음 |
+| [macOS 12 이상 독립 앱](macos/README-KO.md) | Xcode Command Line Tools 설치 후 저장소 루트에서 `bash macos/build.command` 실행. 입출력이 한 장치에 있는 오인페 권장 | GitHub Actions에서 Apple SDK 컴파일 및 로컬 서명 확인. 실제 기기 연주 확인 예정 |
 | [Linux x86-64](docs/build.md) | iPlug2 독립 앱 또는 CLAP·VST3 빌드 | 독립 앱은 시각 박자, 플러그인은 호스트 클릭 사용. Linux 자동 시험 통과 |
 
 ### REAPER에서 자체 클릭과 프로젝트 박자 전환

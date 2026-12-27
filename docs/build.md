@@ -60,6 +60,8 @@ bash macos/build.command
 
 스크립트가 Cocoa·CoreAudio 독립 앱을 빌드하고 로컬 서명과 arm64·x86_64 포함 여부를 확인합니다. 결과물은 `build/mac/BeatVernier.app`과 `build/mac/BeatVernier-macOS.zip`입니다. Apple 공증과 AU·VST3 빌드는 포함하지 않습니다. [입력 권한 및 오인페 설정](../macos/README-KO.md)
 
+[macOS 자동 빌드](https://github.com/beomsangkim/BeatVernier/actions/workflows/macos.yml)에서도 같은 스크립트를 사용합니다. 성공한 실행의 Artifacts에서 `BeatVernier-universal`을 받고 안쪽 `BeatVernier-macOS.zip`을 풀면 앱이 나옵니다. 공증되지 않은 앱이라 실행이 제한되면 위 절차로 직접 빌드하세요.
+
 ## Linux 빌드
 
 검증한 환경은 Debian 13 x86_64, GCC 14.2, CMake 3.31.6, Ninja 1.13.2, X11(TrueColor 24/32비트)이다. 픽셀 편집기는 XCB로 변경된 영역만 전송한다. 독립 앱의 메뉴와 환경설정은 iPlug2의 기본 UI를 유지해 GTK 및 GL 라이브러리가 여전히 필요하다. 프로젝트 루트에서 실행한다.
