@@ -26,21 +26,21 @@ class OnsetDetector {
     std::array<float, 8> peaks{};
     float current = 0, sustained = 0;
     bool quiet = false;
-    void advance(unsigned index) {
+    void advance(unsigned index, float sustainedGain) {
       if (quiet && current == 0) peaks.fill(0);
       quiet = current == 0;
       // Exclude the most recent window so the onset's own rising edge
       // cannot raise its threshold when it straddles a window boundary.
-      sustained = 1.15f * *std::max_element(peaks.begin(), peaks.end());
+      sustained = sustainedGain * *std::max_element(peaks.begin(), peaks.end());
       peaks[index] = current;
       current = 0;
     }
 
-    float threshold(float gate) const { return std::max({gate, 3.5f * background, sustained}); }
+    float threshold(float gate) const { return std::max({gate, 4.0f * background, sustained}); }
 
     std::int64_t update(float value, float gate, float follow, std::int64_t now, bool blocked) {
       current = std::max(current, value);
-      const float adaptive = 3.5f * background;
+      const float adaptive = 4.0f * background;
       const float limit = threshold(gate);
       background += follow * (value - background);
       if (background < 1e-20f) background = 0;
@@ -56,10 +56,10 @@ class OnsetDetector {
     }
   } wide, transient;
 
-  int lookback = 0, window = 0, remaining = 0;
+  int lookback = 0, window = 0, remaining = 0, strongWindow = 0;
   unsigned index = 0;
-  std::int64_t nextAllowed = 0, lastAbove = -1;
-  float gate = 0, follow = 0, lowpass = 0;
+  std::int64_t nextAllowed = 0, lastAbove = -1, lastStrong = -1;
+  float gate = 0, follow = 0, lowpass = 0, recentPeak = 0, peakDecay = 0;
 
   struct HighPass {
     float norm, a1, a2;
@@ -96,6 +96,8 @@ public:
     hp1.setup(k, 1.847759f);
     hp2.setup(k, 0.765367f);
     lookback = hz / 500;
+    strongWindow = std::max(1, hz / 250);
+    peakDecay = std::exp(-1.f / (1.5f * hz));
     // Eight windows span ~33 ms, enough for one cycle of a low B.
     remaining = window = hz / 240;
   }
@@ -103,8 +105,8 @@ public:
   template<class T>
   std::int64_t detect(T* const* in, int count, int i, std::int64_t now, int holdoff, float& peak) {
     if (!remaining) {
-      wide.advance(index);
-      transient.advance(index);
+      wide.advance(index, 1.15f);
+      transient.advance(index, 1.60f);
       index = (index + 1) % wide.peaks.size();
       remaining = window;
     }
@@ -112,41 +114,55 @@ public:
     float level = 0, edge = 0;
     bool recovered = false;
     const bool blocked = now < nextAllowed;
+    // Track a slow-decaying playing level (tau = 1.5 s) so hot DI gain does
+    // not turn low-level finger touches and release chatter into false hits.
+    // Band scaling (0.16 raw / 0.12 wide / 0.05 transient) keeps -16 dB ghost notes.
+    recentPeak *= peakDecay;
+    if (recentPeak < 1e-20f) recentPeak = 0;
+    const float strongGate = std::max(gate, 0.16f * recentPeak);
+    const float wideGate = std::max(gate, 0.12f * recentPeak);
+    const float transientGate = std::max(gate, 0.05f * recentPeak);
+    float sampleMax = 0;
     for (int ch = 0; ch < std::min(count, 2); ++ch) {
       float x = static_cast<float>(in[ch][i]);
       const bool finite = std::isfinite(x);
       if (!finite) x = 0;
-      peak = std::max(peak, std::abs(x));
+      const float ax = std::abs(x);
+      peak = std::max(peak, ax);
+      sampleMax = std::max(sampleMax, ax);
       auto& channel = channels[ch];
       const float low = filter(x, channel.bass, lowpass);
       const float high = hp2.step(hp1.step(x, channel.first), channel.second);
       // A cut to silence also excites the filters. Only accept an edge
       // cancelled by opposite polarity if this channel rebounds immediately.
       const bool wasAbove = channel.aboveGate;
-      channel.aboveGate = std::abs(x) >= gate;
+      channel.aboveGate = ax >= gate;
       if (channel.aboveGate) lastAbove = now;
+      if (ax >= strongGate) lastStrong = now;
       recovered |= channel.possibleNull && channel.aboveGate;
       channel.possibleNull = false;
-      if (std::abs(x) < 0.35f * gate) {
+      if (ax < 0.35f * gate) {
         // Keep the peak history through low passages in a fading note.
         // This history alone cannot confirm a hit.
-        if (std::abs(x) > 0.05f * gate) {
+        if (ax > 0.05f * gate) {
           wide.current = std::max(wide.current, std::abs(x - 0.75f * low));
           transient.current = std::max(transient.current, std::abs(high));
         }
         channel.possibleNull = wasAbove && finite && !blocked && transient.armed &&
-          std::abs(high) >= transient.threshold(gate);
+          std::abs(high) >= transient.threshold(transientGate);
         continue;
       }
       level = std::max(level, std::abs(x - 0.75f * low));
       edge = std::max(edge, std::abs(high));
     }
-    const auto broadAt = wide.update(level, gate, follow, now, blocked);
-    const auto edgeAt = transient.update(edge, gate, follow, now, blocked);
-    // Filtering can overshoot the raw level. Do not confirm a hit on
-    // sub-gate noise. Allow one millisecond for polarity cancellation.
+    if (sampleMax > recentPeak) recentPeak = sampleMax;
+    const auto broadAt = wide.update(level, wideGate, follow, now, blocked);
+    const auto edgeAt = transient.update(edge, transientGate, follow, now, blocked);
+    // Keep the raw-gate check at 1 ms for polarity cancellation. Use a 4 ms
+    // strong-level window so 31 Hz low-B zero crossings do not block transients.
     if (!recovered && broadAt < 0 && edgeAt < 0) return -1;
-    if (blocked || lastAbove < 0 || now-lastAbove > lookback/2) return -1;
+    if (blocked || lastAbove < 0 || now - lastAbove > lookback / 2 ||
+        lastStrong < 0 || now - lastStrong > strongWindow) return -1;
     wide.armed = transient.armed = false;
     wide.candidate = transient.candidate = -1;
     nextAllowed = now + holdoff;

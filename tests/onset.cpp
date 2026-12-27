@@ -1,6 +1,7 @@
 #include "Timing.h"
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -144,6 +145,81 @@ void boundary() {
   }
   CHECK(hits == 3);
 }
+
+int runDynamicPair(int hz, float loudAmp, float secondAmp, double gapSec, bool noiseLike) {
+  std::vector<float> x(size_t((gapSec + 0.5) * hz), 0.f);
+  const int noteLen = int(0.18 * hz);
+  float pk1 = 0;
+  for (int i = 0; i < noteLen; ++i) {
+    const double t = double(i) / hz;
+    const double env = std::min(1.0, t / 0.002) * std::exp(-t / 0.06);
+    double s = 0;
+    for (int h = 1; h <= 5; ++h) s += std::sin(2 * std::numbers::pi * 41.2 * h * t) / h;
+    x[i] = float(env * s);
+    pk1 = std::max(pk1, std::abs(x[i]));
+  }
+  for (int i = 0; i < noteLen; ++i) x[i] *= loudAmp / pk1;
+
+  const int at2 = int(gapSec * hz);
+  if (noiseLike) {
+    unsigned rng = 12345;
+    const int burstLen = int(0.02 * hz);
+    for (int i = 0; i < burstLen; ++i) {
+      rng = rng * 1664525u + 1013904223u;
+      const double env = std::sin(std::numbers::pi * i / burstLen);
+      x[at2 + i] += float(secondAmp * env * (int(rng >> 16) - 32768) / 32768.0);
+    }
+  } else {
+    std::vector<float> n2(noteLen);
+    float pk2 = 0;
+    for (int i = 0; i < noteLen; ++i) {
+      const double t = double(i) / hz;
+      const double env = std::min(1.0, t / 0.002) * std::exp(-t / 0.06);
+      double s = 0;
+      for (int h = 1; h <= 5; ++h) s += std::sin(2 * std::numbers::pi * 55.0 * h * t) / h;
+      n2[i] = float(env * s);
+      pk2 = std::max(pk2, std::abs(n2[i]));
+    }
+    for (int i = 0; i < noteLen; ++i) x[at2 + i] += secondAmp * n2[i] / pk2;
+  }
+
+  bv::Analyzer a;
+  a.reset(hz, {120, 4, -36, bv::Mode::Internal});
+  int hits = 0;
+  for (int i = 0; i < int(x.size()); i += 128) {
+    float* in[]{x.data() + i};
+    a.process(in, 1, std::min(128, int(x.size()) - i), [&](bv::Hit) { ++hits; });
+  }
+  return hits;
+}
+
+void dynamicFloor() {
+  for (int hz : {44100, 48000, 96000}) {
+    // Hot DI note (-6 dBFS) followed 250 ms later by -14 dB and -16 dB ghost notes.
+    CHECK(runDynamicPair(hz, 0.50f, 0.10f, 0.25, false) == 2);
+    CHECK(runDynamicPair(hz, 0.50f, 0.079f, 0.25, false) == 2);
+    // Low-level finger-touch / release noise bursts (-22 dB and -18 dB relative).
+    CHECK(runDynamicPair(hz, 0.50f, 0.040f, 0.25, true) == 1);
+    CHECK(runDynamicPair(hz, 0.50f, 0.063f, 0.25, true) == 1);
+    // After 3.0 s of decay (tau = 1.5 s), a quiet -30 dBFS note is re-acquired.
+    CHECK(runDynamicPair(hz, 0.50f, 0.0316f, 3.0, false) == 2);
+
+    // Non-finite samples must not poison recentPeak.
+    std::vector<float> x(hz, 0.f);
+    x[0] = 0.25f;
+    x[hz / 4] = std::numeric_limits<float>::quiet_NaN();
+    x[hz / 4 + 1] = std::numeric_limits<float>::infinity();
+    x[hz / 2] = 0.25f;
+    bv::Analyzer a;
+    a.reset(hz, {120, 4, -36, bv::Mode::Internal});
+    int hits = 0;
+    for (int i = 0; i < int(x.size()); i += 128) {
+      float* in[]{x.data() + i};
+      a.process(in, 1, std::min(128, int(x.size()) - i), [&](bv::Hit) { ++hits; });
+    }
+    CHECK(hits == 2);
+  }
+}
 }
 
 int main() {
@@ -155,4 +231,5 @@ int main() {
   checkNoise();
   boundary();
   harmonics();
+  dynamicFloor();
 }
