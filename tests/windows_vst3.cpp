@@ -84,7 +84,7 @@ int main(int argc,char** argv) {
     auto child=GetWindow(parent,GW_CHILD);
     CHECK(child);
     UpdateWindow(child);
-    SendMessageW(child,WM_LBUTTONDOWN,0,MAKELPARAM(560,236));
+    SendMessageW(child,WM_LBUTTONDOWN,0,MAKELPARAM(68,330));
     run<float>(component,p,ch);
     run<double>(component,p,ch);
     SendMessageW(child,WM_TIMER,1,0);

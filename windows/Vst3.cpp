@@ -135,17 +135,40 @@ class View final : public IPlugView, private bvui::PixelView {
   std::atomic<uint32> refs{1};
   Analyzer& owner;
   win::Bitmap bitmap;
+  IPlugFrame* frame=nullptr;
   HWND window=nullptr;
+
+  void applyScale(int factor) {
+    uiScale = (factor == 2) ? 2 : 1;
+    const int w = pixel::width * uiScale;
+    const int h = pixel::height * uiScale;
+    if (window) SetWindowPos(window, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER);
+    if (frame) {
+      ViewRect r(0, 0, w, h);
+      frame->resizeView(this, &r);
+    }
+    dirty = true;
+  }
+
+  void onSelectScale(int factor) override { applyScale(factor); }
+  void onToggleFullscreen() override { applyScale(uiScale == 1 ? 2 : 1); }
+
   static LRESULT CALLBACK dispatch(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR ptr) {
     auto& self=*reinterpret_cast<View*>(ptr);
     switch (msg) {
       case WM_PAINT: self.bitmap.paint(hwnd,self.canvas); return 0;
       case WM_ERASEBKGND: return 1;
-      case WM_LBUTTONDOWN:
-        self.click(GET_X_LPARAM(l),GET_Y_LPARAM(l),GetKeyState(VK_SHIFT)<0,GetKeyState(VK_CONTROL)<0);
+      case WM_LBUTTONDOWN: {
+        int cx=0, cy=0;
+        if (win::Bitmap::toCanvas(hwnd,GET_X_LPARAM(l),GET_Y_LPARAM(l),cx,cy))
+          self.click(float(cx),float(cy),GetKeyState(VK_SHIFT)<0,GetKeyState(VK_CONTROL)<0);
         [[fallthrough]];
+      }
       case WM_TIMER:
         if (self.changed()) { self.draw(); InvalidateRect(hwnd,nullptr,FALSE); }
+        return 0;
+      case WM_KEYDOWN:
+        if (w==VK_ESCAPE && self.closeOverlays()) { self.draw(); InvalidateRect(hwnd,nullptr,FALSE); }
         return 0;
       case WM_NCDESTROY:
         KillTimer(hwnd,1);
@@ -159,7 +182,11 @@ class View final : public IPlugView, private bvui::PixelView {
     return DefSubclassProc(hwnd,msg,w,l);
   }
 public:
-  explicit View(Analyzer& a) : PixelView(a.input,a.settings),owner(a) { owner.addRef(); }
+  explicit View(Analyzer& a) : PixelView(a.input,a.settings),owner(a) {
+    owner.addRef();
+    isStandalone = false;
+    lang = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_KOREAN ? bvui::Lang::Ko : bvui::Lang::En;
+  }
   ~View() { removed(); owner.release(); }
   tresult PLUGIN_API queryInterface(const TUID id,void** obj) override {
     if (!matches(id,FUnknown_iid) && !matches(id,IPlugView_iid)) { *obj=nullptr; return kNoInterface; }
@@ -174,7 +201,8 @@ public:
   }
   tresult PLUGIN_API attached(void* parent,FIDString type) override {
     if (!parent || owner.attached || isPlatformTypeSupported(type)!=kResultOk) return kResultFalse;
-    window=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_NOTIFY,0,0,pixel::width,pixel::height,
+    window=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_NOTIFY,0,0,
+                           pixel::width*uiScale,pixel::height*uiScale,
                            static_cast<HWND>(parent),nullptr,GetModuleHandleW(nullptr),nullptr);
     if (!window) return kResultFalse;
     if (!SetWindowSubclass(window,dispatch,1,reinterpret_cast<DWORD_PTR>(this))) {
@@ -191,19 +219,33 @@ public:
   tresult PLUGIN_API removed() override { if (window) DestroyWindow(window); return kResultOk; }
   tresult PLUGIN_API getSize(ViewRect* r) override {
     if (!r) return kInvalidArgument;
-    *r=ViewRect(0,0,pixel::width,pixel::height);
+    *r=ViewRect(0,0,pixel::width*uiScale,pixel::height*uiScale);
     return kResultOk;
   }
   tresult PLUGIN_API onSize(ViewRect* r) override {
-    return r && r->getWidth()==pixel::width && r->getHeight()==pixel::height?kResultOk:kResultFalse;
+    if (!r) return kInvalidArgument;
+    uiScale = (r->getWidth() >= pixel::width * 2 - 80) ? 2 : 1;
+    dirty = true;
+    if (window) {
+      SetWindowPos(window, nullptr, 0, 0, r->getWidth(), r->getHeight(), SWP_NOMOVE | SWP_NOZORDER);
+      InvalidateRect(window, nullptr, FALSE);
+    }
+    return kResultOk;
   }
   tresult PLUGIN_API onWheel(float) override { return kResultFalse; }
   tresult PLUGIN_API onKeyDown(char16,int16,int16) override { return kResultFalse; }
   tresult PLUGIN_API onKeyUp(char16,int16,int16) override { return kResultFalse; }
   tresult PLUGIN_API onFocus(TBool) override { return kResultOk; }
-  tresult PLUGIN_API setFrame(IPlugFrame*) override { return kResultOk; }
-  tresult PLUGIN_API canResize() override { return kResultFalse; }
-  tresult PLUGIN_API checkSizeConstraint(ViewRect* r) override { return getSize(r); }
+  tresult PLUGIN_API setFrame(IPlugFrame* f) override { frame=f; return kResultOk; }
+  tresult PLUGIN_API canResize() override { return kResultTrue; }
+  tresult PLUGIN_API checkSizeConstraint(ViewRect* r) override {
+    if (!r) return kInvalidArgument;
+    const int w = r->getWidth();
+    const int factor = (w >= pixel::width * 2 - 80) ? 2 : 1;
+    r->right = r->left + pixel::width * factor;
+    r->bottom = r->top + pixel::height * factor;
+    return kResultOk;
+  }
 };
 
 IPlugView* Analyzer::createView(FIDString name) {

@@ -33,4 +33,18 @@ struct AudioChoice {
       WritePrivateProfileStringW(L"Audio",L"ASIO",id,path.c_str());
   }
 };
+
+// Optional persisted UI language (-1 = auto from Windows locale, 0 = En, 1 = Ko).
+inline int loadLang(const std::wstring& path) {
+  wchar_t buf[8]{};
+  const auto n = GetPrivateProfileStringW(L"UI",L"Lang",L"",buf,8,path.c_str());
+  if (!n) return -1;
+  if (!std::wcscmp(buf,L"ko")) return 1;
+  if (!std::wcscmp(buf,L"en")) return 0;
+  return -1;
+}
+
+inline void saveLang(const std::wstring& path, bool korean) {
+  WritePrivateProfileStringW(L"UI",L"Lang",korean?L"ko":L"en",path.c_str());
+}
 }

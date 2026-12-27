@@ -1,4 +1,7 @@
+#include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include "Timing.h"
@@ -8,96 +11,176 @@
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "%d: %s\n", __LINE__, #cond); std::exit(1); } } while (0)
 
 struct TestView : bvui::PixelView {
-  TestView(bv::Input& stream, bv::Settings& config) : PixelView(stream,config) {}
+  bool liveCalled = false;
+  bool lastRestart = false;
+  TestView(bv::Input& stream, bv::Settings& config) : PixelView(stream, config) {
+    isStandalone = true;
+    usingAsio = true;
+    asioDelayTenths = 79;
+    setStatusText("ASIO 64");
+  }
+  void onLiveChange(bool restart) override { liveCalled = true; lastRestart = restart; }
 
   void test() {
     using namespace pixel;
+    // 1. Studio Graphite palette & initial render
     CHECK(changed());
     draw();
     CHECK(!changed());
-    CHECK(canvas.pixels[0] == Panel);
-    CHECK(canvas.pixels[100*width+275] == GreenBase);
-    CHECK(canvas.pixels[100*width+320] == Mint);
-    // Latest hit, both sides of the tolerance band and its inclusive edges.
+    CHECK(canvas.pixels[0] == Surface);
+    CHECK(canvas.pixels[100*width + 332] == Pocket);      // 0ms center line
+    CHECK(canvas.pixels[100*width + 300] == PocketBg);    // ±10ms pocket band
+    CHECK(*std::max_element(canvas.pixels.begin(), canvas.pixels.end()) < palette.size());
+    // Bunny sprite rendered in header (check bright body pixel around x=24, y=20)
+    CHECK(canvas.pixels[20*width + 24] == Bright);
+
+    // 2. Double-encoded markers: Rush (◀), Pocket (■), Drag (▶), Extreme (>±25)
     count = 5;
-    history = {4, -15, 15, -10, 10};
+    history = {4, -15, 15, -30, 10};
+    hitStep = {0, 1, 2, 3, 4};
+    totalCount = 5;
+    totalSum = 4 - 15 + 15 - 30 + 10;
+    totalSumSq = 16 + 225 + 225 + 900 + 100;
+    totalGood = 2;
+    beatSum = {4, -15, 15, -30};
+    beatCount = {1, 1, 1, 1};
     draw();
-    CHECK(canvas.pixels[180*width+345] == Mint);
-    CHECK(canvas.pixels[170*width+239] == Amber);
-    CHECK(canvas.pixels[160*width+401] == Amber);
-    CHECK(canvas.pixels[150*width+266] == Mint);
-    CHECK(canvas.pixels[140*width+374] == Mint);
-    click(594,21,false,false);
-    CHECK(changed() && demo && !running);
+    // py1 = 48 + 168 = 216 -> rows are 204 (i=0), 189 (i=1), 174 (i=2), 159 (i=3), 144 (i=4)
+    CHECK(canvas.pixels[189*width + 251] == Rush);   // -15ms left chevron
+    CHECK(canvas.pixels[174*width + 413] == Drag);   // +15ms right chevron
+    // -30ms extreme alert chevron (hollow core, Alert edge)
+    bool hasAlert = false;
+    for (int dx = -6; dx <= 6; ++dx) hasAlert |= (canvas.pixels[159*width + 170 + dx] == Alert);
+    CHECK(hasAlert);
+    CHECK(canvas.pixels[144*width + 386] == Pocket); // +10ms inclusive pocket edge
+    CHECK(*std::max_element(canvas.pixels.begin(), canvas.pixels.end()) < palette.size());
+
+    // 3. KO / EN toggle renders Hangul cleanly within 16 colors
+    click(bvui::langBtn.MW(), bvui::langBtn.MH(), false, false);
+    CHECK(lang == bvui::Lang::Ko);
     draw();
-    CHECK(!changed());
+    CHECK(*std::max_element(canvas.pixels.begin(), canvas.pixels.end()) < palette.size());
+    click(bvui::langBtn.MW(), bvui::langBtn.MH(), false, false);
+    CHECK(lang == bvui::Lang::En);
+
+    // 4. Options popover & Demo mode
+    click(bvui::optionsBtn.MW(), bvui::optionsBtn.MH(), false, false);
+    CHECK(optionsOpen);
+    draw();
+    click(bvui::optDemo.MW(), bvui::optDemo.MH(), false, false);
+    CHECK(demo && !optionsOpen && !running);
+    draw();
     auto frame = snapshot();
-    CHECK(frame.n == 8 && frame.good == 7);
-    click(408,238,false,false);
-    click(560,238,false,false);
-    CHECK(smooth && running);
-    click(560,238,false,false);
+    CHECK(frame.n == 8 && frame.good == 7 && frame.totalN == 8);
+    click(bvui::button.MW(), bvui::button.MH(), false, false);
+    CHECK(running);
+    click(bvui::button.MW(), bvui::button.MH(), false, false);
+    CHECK(!running);
+    click(bvui::optionsBtn.MW(), bvui::optionsBtn.MH(), false, false);
+    click(bvui::optDemo.MW(), bvui::optDemo.MH(), false, false);
+    CHECK(!demo && totalCount == 0);
+
+    // 5. Setup Drawer: tabs, reference modes, live edit while running
+    click(bvui::setupBtn.MW(), bvui::setupBtn.MH(), false, false);
+    CHECK(setupOpen && setupTab == 0);
     draw();
-    CHECK(!running && !changed());
-    click(530,21,false,false);
-    CHECK(!demo && smooth && count == 0);
-    click(275,330,false,false);
-    CHECK(settings.mode == bv::Mode::Host);
-    click(175,288,false,false);
-    CHECK(settings.bpm == 120);
-    click(168,330,false,false);
-    click(175,288,true,false);
-    click(472,330,false,true);
-    CHECK(settings.mode == bv::Mode::Internal && settings.bpm == 130 && settings.offset == 1);
-    click(560,238,false,false);
-    click(175,288,true,false);
-    CHECK(running && settings.bpm == 130);
+    click(bvui::tabSync.MW(), bvui::tabSync.MH(), false, false);
+    CHECK(setupTab == 1);
     draw();
-    CHECK(*std::max_element(canvas.pixels.begin(),canvas.pixels.end()) < palette.size());
-    click(560,238,false,false);
-    click(560,330,false,false);
-    CHECK(calibrating && running);
+    // Select Internal mode (middle of 3 plugin options -> x ~ MW)
+    click(bvui::reference.MW(), bvui::reference.MH(), false, false);
+    CHECK(settings.mode == bv::Mode::Internal);
+    // Apply ASIO reported delay (+7.9 ms)
+    click(bvui::asioDelayBtn.MW(), bvui::asioDelayBtn.MH(), false, false);
+    CHECK(settings.offset == 79);
+    // Fine-adjust offset (+0.1 ms with Ctrl)
+    click(bvui::delay.R - 10, bvui::delay.MH(), false, true);
+    CHECK(settings.offset == 80);
+    click(bvui::drawerClose.MW(), bvui::drawerClose.MH(), false, false);
+    CHECK(!setupOpen);
+
+    // 6. Start & edit BPM / Grid LIVE while running!
+    click(bvui::button.MW(), bvui::button.MH(), false, false);
+    CHECK(running);
+    liveCalled = false;
+    click(bvui::tempo.R - 10, bvui::tempo.MH(), true, false); // Shift +10 BPM
+    CHECK(running && settings.bpm == 130 && liveCalled);
+    click(bvui::grid.MW(), bvui::grid.MH(), false, false);
+    CHECK(running && settings.division == 2);
+    monitorMask = 1;
+    liveCalled = false;
+    lastRestart = false;
+    click(bvui::setupBtn.MW(), bvui::setupBtn.MH(), false, false);
+    click(bvui::tabAudio.MW(), bvui::tabAudio.MH(), false, false);
+    click(bvui::inMic.MW(), bvui::inMic.MH(), false, false);
+    CHECK(settings.mic && monitorMask == 0 && liveCalled && lastRestart);
+    click(bvui::inDi.MW(), bvui::inDi.MH(), false, false);
+    click(bvui::drawerClose.MW(), bvui::drawerClose.MH(), false, false);
     draw();
-    click(560,238,false,false);
-    CHECK(!calibrating && !running);
-    // Independent gate and delay values survive a profile switch.
-    click(510,288,false,false);
+    click(bvui::button.MW(), bvui::button.MH(), false, false);
+    CHECK(!running);
+
+    // 7. MIC/DI independent profiles + AUTO 3s noise calibration
+    click(bvui::setupBtn.MW(), bvui::setupBtn.MH(), false, false);
+    click(bvui::tabAudio.MW(), bvui::tabAudio.MH(), false, false);
+    click(bvui::inMic.MW(), bvui::inMic.MH(), false, false);
     CHECK(settings.mic && settings.gateDb == -30 && settings.offset == 0);
-    click(472,330,false,false);
-    click(603,288,false,false);
-    CHECK(running && measuringNoise && calibrating);
-    click(554,288,false,false);
-    CHECK(settings.mic);
-    click(560,238,false,false);
-    CHECK(!running && settings.gateDb == -30);
+    click(bvui::tabSync.MW(), bvui::tabSync.MH(), false, false);
+    click(bvui::delay.R - 10, bvui::delay.MH(), false, false); // +1.0 ms
+    CHECK(settings.offset == 10);
     for (float v : {0.f, .4f, .023f}) {
-      click(603,288,false,false);
-      std::array<float,480> samples;
+      click(bvui::autoGate.MW(), bvui::autoGate.MH(), false, false);
+      CHECK(running && measuringNoise && calibrating);
+      std::array<float, 480> samples;
       samples.fill(v);
       float* in[]{samples.data()};
-      for (int i=0; i<300; ++i) input.process(48000,in,1,480);
+      for (int i = 0; i < 300; ++i) input.process(48000, in, 1, 480);
       CHECK(changed() && !running && count == 0);
       CHECK(settings.gateDb == (v == .023f ? -23 : -30));
       CHECK(settings.offset == 10);
       draw();
+      click(bvui::setupBtn.MW(), bvui::setupBtn.MH(), false, false);
+      click(bvui::tabSync.MW(), bvui::tabSync.MH(), false, false);
     }
-    click(554,288,false,false);
-    CHECK(!settings.mic && settings.gateDb == -36 && settings.offset == 1);
-    click(603,288,false,false);
-    CHECK(!running);
-    click(510,288,false,false);
-    CHECK(settings.mic && settings.gateDb == -23 && settings.offset == 10);
-    canvas.pixels.fill(Black);
-    canvas.fill(-2,-3,3,4,White);
-    canvas.fill(width-1,height-1,7,7,White);
-    CHECK(canvas.pixels.front() == White && canvas.pixels.back() == White);
-    CHECK(std::count(canvas.pixels.begin(),canvas.pixels.end(),White) == 2);
+    // Switch back to DI and verify values survived
+    click(bvui::tabAudio.MW(), bvui::tabAudio.MH(), false, false);
+    click(bvui::inDi.MW(), bvui::inDi.MH(), false, false);
+    CHECK(!settings.mic && settings.gateDb == -36 && settings.offset == 80);
+    click(bvui::tabView.MW(), bvui::tabView.MH(), false, false);
+    draw();
+    CHECK(*std::max_element(canvas.pixels.begin(), canvas.pixels.end()) < palette.size());
+    click(bvui::drawerClose.MW(), bvui::drawerClose.MH(), false, false);
+
+    // 8. Blind mode opens summary report automatically on Stop
+    click(bvui::optionsBtn.MW(), bvui::optionsBtn.MH(), false, false);
+    click(bvui::optBlind.MW(), bvui::optBlind.MH(), false, false);
+    CHECK(blindMode);
+    click(bvui::optionsBtn.MW(), bvui::optionsBtn.MH(), false, false);
+    click(bvui::button.MW(), bvui::button.MH(), false, false);
+    CHECK(running);
+    // Feed 3 impulses in Internal mode (120 BPM? currently 130 BPM -> inject hits directly into take)
+    totalCount = 4; totalGood = 3; totalSum = 8.0; totalSumSq = 68.0;
+    beatSum = {2, -1, 4, 3}; beatCount = {1, 1, 1, 1};
+    draw();
+    click(bvui::button.MW(), bvui::button.MH(), false, false);
+    CHECK(!running && reportOpen);
+    draw();
+    CHECK(*std::max_element(canvas.pixels.begin(), canvas.pixels.end()) < palette.size());
+    CHECK(closeOverlays() && !reportOpen);
+
+    // 9. Clip/bounds safety
+    canvas.pixels.fill(Void);
+    canvas.fill(-2, -3, 3, 4, Bright);
+    canvas.fill(width - 1, height - 1, 7, 7, Bright);
+    CHECK(canvas.pixels.front() == Bright && canvas.pixels.back() == Bright);
+    CHECK(std::count(canvas.pixels.begin(), canvas.pixels.end(), Bright) == 2);
   }
 };
 
 int main() {
   bv::Input stream;
   bv::Settings config;
-  TestView view(stream,config);
+  TestView view(stream, config);
   view.test();
+  std::puts("PASS pixels v2");
 }

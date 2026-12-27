@@ -6,194 +6,509 @@ using namespace pixel;
 
 class PixelView : public Editor {
   static Color tint(double delta) {
-    return std::abs(delta) <= 10 ? Mint : std::abs(delta) <= 25 ? Amber : Red;
+    if (std::abs(delta) <= 10.0) return Pocket;
+    if (std::abs(delta) <= 25.0) return delta < 0 ? Rush : Drag;
+    return Alert;
   }
 
-  void key(Box rect, const char* label, bool selected = false, int size = 1) {
-    const auto [x,y,r,b] = rect;
-    const int w = r-x, h = b-y;
-    canvas.fill(x,y,w,h,Black);
-    canvas.fill(x+1,y+1,w-2,h-3,selected ? Mint : Shade);
-    canvas.fill(x+1,y+1,w-2,1,selected ? White : Border);
-    canvas.fill(x+1,y+1,1,h-3,selected ? White : Border);
-    canvas.fill(x+1,b-3,w-2,1,selected ? GreenDim : Line);
-    canvas.center(rect.MW(),rect.MH()-1,label,selected ? Black : Ice,size);
+  const char* s(Str id) const { return tr(lang, id); }
+
+  void flatButton(Box rect, const char* label, Color bgCol, Color edgeCol, Color fgCol, int size = 1) {
+    canvas.box(rect.L, rect.T, rect.W(), rect.H(), edgeCol, bgCol);
+    canvas.center(rect.MW(), rect.MH(), label, fgCol, size);
   }
 
-  void stepper(Box rect, const char* label, bool enabled) {
-    canvas.box(rect.L,rect.T,rect.W(),rect.H(),Line,Black);
-    if (enabled && !running) {
-      key({rect.L,rect.T,rect.L+stepWidth,rect.B},"-",false,2);
-      key({rect.R-stepWidth,rect.T,rect.R,rect.B},"+",false,2);
+  void pillOption(Box rect, const char* label, bool selected, bool enabled = true, Color accent = Pocket) {
+    const Color bgCol = !enabled ? Base : selected ? PocketBg : Surface;
+    const Color edgeCol = !enabled ? Line : selected ? accent : Border;
+    const Color fgCol = !enabled ? Border : selected ? accent : Text;
+    flatButton(rect, label, bgCol, edgeCol, fgCol, 1);
+  }
+
+  void drawStepper(Box rect, const char* label, bool enabled, bool quiet) {
+    const Color edge = !enabled ? Line : quiet ? Line : Border;
+    const Color btnBg = !enabled ? Base : quiet ? Base : Elevated;
+    const Color btnFg = !enabled ? Line : quiet ? Muted : Text;
+    const Color lblFg = !enabled ? Muted : quiet ? Text : Bright;
+    canvas.box(rect.L, rect.T, rect.W(), rect.H(), edge, Base);
+    if (enabled) {
+      flatButton({rect.L+1, rect.T+1, rect.L+stepWidth, rect.B-1}, "-", btnBg, edge, btnFg, 2);
+      flatButton({rect.R-stepWidth, rect.T+1, rect.R-1, rect.B-1}, "+", btnBg, edge, btnFg, 2);
     }
-    canvas.center(rect.MW(),rect.MH(),label,enabled ? White : Muted);
+    canvas.center(rect.MW(), rect.MH(), label, lblFg, 1);
+  }
+
+  const char* beatSlotLabel(std::int64_t step) const {
+    static constexpr const char* qLabels[]{"1", "2", "3", "4"};
+    static constexpr const char* eLabels[]{"1", "&", "2", "&", "3", "&", "4", "&"};
+    static constexpr const char* sLabels[]{
+      "1", "E", "&", "A", "2", "E", "&", "A", "3", "E", "&", "A", "4", "E", "&", "A"
+    };
+    if (settings.division == 1) return qLabels[((step % 4) + 4) % 4];
+    if (settings.division == 2) return eLabels[((step % 8) + 8) % 8];
+    return sLabels[((step % 16) + 16) % 16];
+  }
+
+  const char* pocketCue(double avg) const {
+    if (std::abs(avg) <= 3.5) return s(Str::Centered);
+    if (avg > 3.5 && avg <= 12.0) return s(Str::SlightlyLate);
+    if (avg < -3.5 && avg >= -12.0) return s(Str::SlightlyEarly);
+    return avg > 12.0 ? s(Str::VeryLate) : s(Str::VeryEarly);
+  }
+
+  Color pocketCueColor(double avg) const {
+    if (std::abs(avg) <= 3.5) return Pocket;
+    if (std::abs(avg) <= 12.0) return avg > 0 ? Drag : Rush;
+    return avg > 0 ? Alert : Rush;
   }
 
   void header() {
     auto& c = canvas;
-    c.fill(0,0,width,42,Panel);
-    c.fill(0,41,width,1,Line);
-    constexpr int bars[]{2,6,10,4,8,3};
-    for (int i=0; i<6; ++i)
-      c.fill(13+i*5,20-bars[i],3,2*bars[i]+1,i < 3 ? Mint : Cyan);
-    c.text(52,14,"BEAT",White,2,1);
-    c.text(100,14,"VERNIER",Mint,2,1);
-    c.text(197,16,"V0.4",Muted);
-    const unsigned active = demo ? unsigned(lastStep/2 % 4)+1 :
+    c.fill(0, 0, width, 42, Surface);
+    c.fill(0, 41, width, 1, Line);
+
+    // Concept 1: 32x32 Vernier Mascot Bunny (ears lift 1px on beat 1)
+    const unsigned active = demo ? unsigned(lastStep/2 % 4) + 1 :
       running && !calibrating && (!noStream || settings.mode == Mode::Internal) ? beat : 0;
-    for (unsigned i=1; i<=4; ++i) {
-      const int x = 241 + i*22;
-      c.box(x,15,17,12,Black,i == active ? Mint : Line);
-      c.fill(x+2,17,13,1,i == active ? White : Border);
+    const bool earUp = (running || demo) && active == 1;
+    c.sprite32(8, 5, earUp ? bunnyBeat : bunnyIdle);
+
+    // Wordmark
+    c.text(46, 14, "BEAT", Bright, 2);
+    c.text(94, 14, "VERNIER", Pocket, 2);
+
+    // Quiet hardware/status pill (clickable -> Setup)
+    const char* pill = demo ? s(Str::DemoBadge) :
+      settings.mode == Mode::Host ? "DAW" :
+      (statusText[0] ? statusText : (usingAsio ? "ASIO" : "WASAPI"));
+    flatButton(statusPill, pill, Base, demo ? Drag : Border, demo ? Drag : Muted, 1);
+
+    // Clean 4-beat pulse bar (Beat 1 larger & Pocket Mint; Beats 2..4 Rush Blue)
+    for (unsigned i = 1; i <= 4; ++i) {
+      const bool on = i == active;
+      const int bx = 304 + int(i - 1) * 28;
+      const int bw = (i == 1) ? 24 : 20;
+      const int bh = (i == 1) ? 16 : 14;
+      const int by = 21 - bh/2;
+      const Color fill = on ? (i == 1 ? Pocket : Rush) : (i == 1 ? Line : Elevated);
+      const Color edge = on ? Bright : Void;
+      const Color fg = on ? Void : Muted;
+      c.box(bx, by, bw, bh, edge, fill);
+      char num[2]{char('0' + i), '\0'};
+      c.center(bx + bw/2, 21, num, fg, 1);
     }
-    const char* state = demo ? "SIMULATED" : calibrating ? (measuringNoise ? "NOISE CHECK" : "DELAY CHECK") :
-        settings.mode == Mode::First ? "FIRST HIT" : settings.mode == Mode::Host ? "DAW SYNC" :
-        audibleClick && !noStream ? "CLICK ON" : "VISUAL CLOCK";
-    c.center(420,21,state,demo ? Amber : Cyan);
-    key({source.L,source.T,source.MW(),source.B},"LIVE",!demo);
-    key({source.MW(),source.T,source.R,source.B},"DEMO",demo);
+
+    // 3 quiet flat header buttons (dim slightly during active play focus mode)
+    const bool quiet = running && !setupOpen && !optionsOpen && !calibrating;
+    const Color hFg = quiet ? Muted : Text;
+    c.center(langBtn.MW(), langBtn.MH(), s(Str::LangToggle), hFg, 1);
+    c.center(setupBtn.MW(), setupBtn.MH(), s(Str::Setup), setupOpen ? Pocket : hFg, 1);
+    if (isStandalone)
+      c.center(fullBtn.MW(), fullBtn.MH(), isFullscreen ? s(Str::ExitFull) : s(Str::Full), isFullscreen ? Rush : hFg, 1);
+    else
+      c.center(fullBtn.MW(), fullBtn.MH(), uiScale == 2 ? "2X" : "1X", hFg, 1);
   }
 
   void scope(const Frame& f) {
     auto& c = canvas;
-    c.box(12,49,616,161,Border,Black);
-    c.fill(13,50,614,36,Panel);
-    c.text(26,62,"<< RUSH",Cyan);
-    c.text(553,62,"DRAG >>",Amber);
-    char buf[40];
-    if (f.visible && !f.waiting) {
-      const double ms = reading(f.index,0);
-      std::snprintf(buf,sizeof buf,"%+.1f MS",ms);
-      c.center(320,68,buf,tint(ms),4);
-    } else c.center(320,68,message(),White,2);
+    constexpr int sx = 12, sy = 48, sw = 616, sh = 196;
+    c.box(sx, sy, sw, sh, Border, Void);
+    c.fill(sx+1, sy+1, sw-2, 34, Surface);
+    c.fill(sx+1, sy+35, sw-2, 1, Line);
 
-    constexpr int dx = 54;
-    c.fill(320-dx,86,dx*2+1,100,GreenBase);
-    for (int i=-5; i<=5; ++i) {
-      int x = 320 + i*dx;
-      if (!i) c.fill(x-1,86,2,103,Mint);
-      else for (int y=87; y<186; y+=4)
-        c.fill(x,y,1,2,std::abs(i)==1 ? GreenDim : Line);
-      std::snprintf(buf,sizeof buf,i ? "%+d" : "%d",i*10);
-      c.center(x,199,buf,i ? Ice : Mint);
+    // Direction anchors (double-encoded with ◀ / ▶)
+    c.text(24, sy+13, s(Str::RushArrow), Rush, 1);
+    c.right(sx+sw-12, sy+18, s(Str::DragArrow), Drag, 1);
+
+    // Single integrated hero readout
+    char buf[64];
+    const bool hideLive = running && blindMode && !demo && !calibrating;
+    if (hideLive) {
+      c.center(320, sy+18, s(Str::BlindTitle), Pocket, 1);
+    } else if (f.visible && !f.waiting) {
+      const double ms = reading(f.index, 0);
+      const Color col = tint(ms);
+      const char* tag = std::abs(ms) <= 10.0 ? s(Str::Pocket) : (ms < 0 ? s(Str::RushShort) : s(Str::DragShort));
+      std::snprintf(buf, sizeof buf, "%+.1f MS", ms);
+      const int nw = Canvas::measure(buf, 2);
+      const int tw = Canvas::measure(tag, 1);
+      const int sepW = 12;
+      const int startX = 320 - (nw + sepW + tw)/2;
+      c.text(startX, sy+11, buf, col, 2);
+      c.text(startX + nw + sepW, sy+13, tag, col, 1);
+    } else {
+      c.center(320, sy+18, demo ? s(Str::DemoData) : message(), demo ? Drag : Bright, 1);
     }
-    for (int i=0; i<9; ++i) {
-      int y = 92 + 10*i;
-      for (int x=23; x<620; x+=12) c.fill(x,y,1,1,x>266 && x<374 ? GreenDim : Base);
-      c.fill(14,y,5,1,Border);
-      c.fill(621,y,5,1,Border);
-    }
-    c.fill(13,186,614,1,Line);
-    for (int i=-50; i<=50; ++i) {
-      int x = 320 + i*dx/10;
-      c.fill(x,187,1,i%5 ? 2 : 5,i%5 ? Line : Muted);
-    }
-    for (int i=f.visible-1; i>=0; --i) {
-      double ms = reading(f.index,i);
-      const int x = 320 + std::lround(std::clamp(ms,-50.,50.)*dx/10);
-      const int y = 180 - int((i+f.phase)*10);
-      auto color = tint(ms);
+
+    // Scope ruler geometry (-50ms .. +50ms centered at x=330 to leave left beat rail)
+    constexpr int cx0 = 332;
+    constexpr int dx = 54; // pixels per 10 ms -> -50..+50 spans 62..602
+    constexpr int py0 = sy + 36;
+    constexpr int py1 = sy + 168;
+    c.fill(cx0 - dx, py0, dx*2 + 1, py1 - py0, PocketBg);
+    for (int i = -5; i <= 5; ++i) {
+      const int x = cx0 + i*dx;
       if (!i) {
-        c.fill(x-7,y-5,15,11,Black);
-        c.fill(x-9,y-3,19,7,Black);
-        c.fill(x-5,y-3,11,7,color);
-        c.fill(x-3,y-4,7,9,color);
-        c.fill(x-2,y-1,5,3,Black);
-        c.fill(x-14,y,5,1,color);
-        c.fill(x+10,y,5,1,color);
-      } else if (y >= 90) {
-        c.box(x-4,y-3,9,7,Black,color);
-        if (i>=5) c.fill(x-2,y-1,5,3,Black);
+        c.fill(x - 1, py0, 2, py1 - py0 + 3, Pocket);
+      } else {
+        const Color guide = std::abs(i) == 1 ? PocketLine : Line;
+        for (int y = py0 + 2; y < py1; y += 5) c.fill(x, y, 1, 2, guide);
+      }
+      std::snprintf(buf, sizeof buf, i ? "%+d" : "%d", i*10);
+      c.center(x, py1 + 14, buf, i ? Muted : Pocket, 1);
+    }
+
+    // Horizontal row guides & ruler ticks
+    for (int r = 0; r < 8; ++r) {
+      const int y = py1 - 12 - r*15;
+      c.fill(40, y, 578, 1, Surface);
+    }
+    c.fill(40, py1, 578, 1, Line);
+    for (int i = -50; i <= 50; i += 2) {
+      const int x = cx0 + i*dx/10;
+      c.fill(x, py1 + 1, 1, (i % 10 == 0) ? 5 : (i % 5 == 0) ? 3 : 2, (i % 10 == 0) ? Muted : Line);
+    }
+
+    // Plot hits (double-encoded: ◀ Rush, ■ Pocket, ▶ Drag; >±25ms hollow Alert chevron)
+    if (!hideLive) {
+      for (int i = f.visible - 1; i >= 0; --i) {
+        const double ms = reading(f.index, i);
+        const int x = cx0 + int(std::lround(std::clamp(ms, -50.0, 50.0) * dx / 10.0));
+        const int y = py1 - 12 - int((i + f.phase) * 15);
+        if (y < py0 + 6 || y > py1 - 4) continue;
+        const Color col = tint(ms);
+        const bool isNewest = (i == 0);
+        // Beat slot label on left rail
+        const std::int64_t st = demo ? (f.index - i) : hitStep[i];
+        c.center(26, y, beatSlotLabel(st), isNewest ? Bright : Muted, 1);
+
+        if (std::abs(ms) <= 10.0) {
+          // Pocket: solid square
+          if (isNewest) {
+            c.fill(x-7, y-5, 15, 11, Void);
+            c.fill(x-5, y-4, 11, 9, col);
+            c.fill(x-2, y-1, 5, 3, Void);
+            c.fill(x-13, y, 5, 1, col);
+            c.fill(x+9, y, 5, 1, col);
+          } else {
+            c.box(x-4, y-3, 9, 7, Void, col);
+          }
+        } else {
+          const int dir = ms < 0 ? -1 : 1;
+          const bool hollow = std::abs(ms) > 25.0;
+          c.chevron(x, y, dir, isNewest ? 6 : 4, col, hollow ? col : Void, hollow);
+          if (hollow) c.chevron(x, y, dir, isNewest ? 5 : 3, col, col, true);
+        }
       }
     }
-    if (!f.visible) {
-      c.fill(177,119,287,26,Black);
-      if (calibrating && running) {
-        for (unsigned i=0; i<5; ++i) c.fill(250+i*30,128,21,8,i<display.phase ? Mint : Line);
-      } else {
-        const char* hint = running ? "AWAITING INPUT" : "PRESS START TO BEGIN";
-        if (calibrating && measuringNoise && display.state == State::Unstable) hint = "GATE UNCHANGED / PRESS AUTO";
-        if (noStream) hint = settings.mode == Mode::Internal ? "CLOCK ONLY / NO INPUT" : "NO INPUT STREAM";
-        c.center(320,132,hint,Muted);
-      }
+
+    // Center overlays inside scope: Blind mode, Calibration, or Idle prompt
+    if (hideLive) {
+      c.dim(sx+1, py0, sw-2, py1 - py0, Void);
+      c.box(198, py0 + 22, 244, 88, PocketLine, Base);
+      c.sprite32(304, py0 + 30, beat == 1 ? bunnyBeat : bunnyIdle);
+      c.center(320, py0 + 78, s(Str::BlindTitle), Pocket, 1);
+      c.center(320, py0 + 96, s(Str::BlindHint), Muted, 1);
+    } else if (calibrating && running) {
+      c.box(192, py0 + 44, 256, 44, Border, Base);
+      for (unsigned i = 0; i < 5; ++i)
+        c.fill(236 + i*36, py0 + 62, 26, 8, i < display.phase ? Pocket : Line);
+    } else if (!f.visible) {
+      c.box(178, py0 + 48, 284, 30, Line, Base);
+      const char* hint = running ? s(Str::HintAwait) : s(Str::HintStart);
+      if (calibrating && measuringNoise && display.state == State::Unstable)
+        hint = s(Str::HintGateUnchanged);
+      if (noStream)
+        hint = settings.mode == Mode::Internal ? s(Str::HintVisual) : s(Str::HintNoStream);
+      c.center(320, py0 + 63, hint, Muted, 1);
     }
   }
 
   void metrics(const Frame& f) {
     auto& c = canvas;
-    char buf[32];
-    c.fill(12,218,468,42,Panel);
-    c.fill(172,224,1,30,Line);
-    c.center(92,228,"LAST 8 / AVG",Muted);
-    std::snprintf(buf,sizeof buf,"%+.1f MS",f.avg);
-    c.center(92,247,f.n ? buf : "--",White,2);
-    c.center(254,228,"WITHIN 10 MS",Muted);
-    std::snprintf(buf,sizeof buf,"%d / %d",f.good,f.n);
-    c.center(254,247,f.n ? buf : "--",Mint,2);
-    if (demo) key(mode,smooth ? "SMOOTH MOTION" : "ECO REFRESH");
-    else {
-      c.fill(mode.L,224,1,30,Line);
-      c.center(mode.MW(),228,overflow ? "HITS LOST" : noStream ? "NO INPUT" : "INPUT",
-               overflow || noStream ? Red : Muted);
-      for (int i=0; i<15; ++i)
-        c.fill(349+8*i,241,6,10,i>=meter ? Line : i<11 ? Mint : i<14 ? Amber : Red);
+    char buf[40];
+    const bool hideLive = running && blindMode && !demo && !calibrating;
+    constexpr int my = 252, mh = 50;
+
+    // Card 1: Session Avg Position
+    c.box(12, my, 200, mh, Line, Surface);
+    c.text(22, my+8, s(Str::AvgLabel), Muted, 1);
+    if (f.totalN && !hideLive) {
+      const Color col = pocketCueColor(f.sessionAvg);
+      std::snprintf(buf, sizeof buf, "%+.1f ms", f.sessionAvg);
+      c.right(202, my+15, buf, col, 1);
+      c.text(22, my+29, pocketCue(f.sessionAvg), col, 1);
+    } else {
+      c.right(202, my+15, "-- ms", Bright, 1);
+      c.text(22, my+29, s(Str::WaitingData), Muted, 1);
     }
-    key(button,demo ? (running ? "PAUSE" : "RUN DEMO") : (running ? "STOP" : "START"),true,2);
+
+    // Card 2: Session Steadiness (SD) & In-Pocket Count
+    c.box(220, my, 200, mh, Line, Surface);
+    c.text(230, my+8, s(Str::SteadyLabel), Muted, 1);
+    if (f.totalN && !hideLive) {
+      const Color sdCol = f.sessionSd <= 6.5 ? Pocket : f.sessionSd <= 12.0 ? Drag : Alert;
+      std::snprintf(buf, sizeof buf, "±%.1f ms", f.sessionSd);
+      c.right(410, my+15, buf, sdCol, 1);
+      std::snprintf(buf, sizeof buf, "%s %d/%d", s(Str::PocketPrefix), f.totalGood, f.totalN);
+      c.text(230, my+29, buf, Text, 1);
+    } else {
+      c.right(410, my+15, "-- ms", Muted, 1);
+      std::snprintf(buf, sizeof buf, "%s 0/0", s(Str::PocketPrefix));
+      c.text(230, my+29, buf, Muted, 1);
+    }
+
+    // Card 3: Input Meter + Visible Gate Threshold Marker
+    c.box(428, my, 200, mh, Line, Surface);
+    const char* mTitle = overflow ? s(Str::HitsLost) : noStream ? s(Str::NoInput) : s(Str::InputLabel);
+    c.text(438, my+8, mTitle, overflow || noStream ? Alert : Muted, 1);
+    std::snprintf(buf, sizeof buf, "%d dB", settings.gateDb);
+    c.right(618, my+15, buf, Drag, 1);
+
+    constexpr int mx = 438, mw = 180;
+    for (int i = 0; i < 15; ++i) {
+      const int sx = mx + i*12;
+      const Color col = i >= meter ? Line : i < 11 ? Pocket : i < 14 ? Drag : Alert;
+      c.fill(sx, my+30, 9, 10, col);
+    }
+    // Gate marker line mapped across -60..-6 dB
+    const int gateX = mx + std::clamp((settings.gateDb + 60) * mw / 54, 0, mw - 2);
+    c.fill(gateX - 1, my+27, 4, 16, Void);
+    c.fill(gateX, my+28, 2, 14, Drag);
   }
 
-  void settingsPanel(const Frame& f) {
+  void bottomBar() {
     auto& c = canvas;
     char buf[40];
-    if (demo) {
-      c.box(12,272,616,74,Line,Panel);
-      c.text(26,284,"RECENT HITS / MS",Muted);
-      for (int i=0; i<8; ++i) {
-        double delta = reading(f.index,7-i);
-        std::snprintf(buf,sizeof buf,"%+.0f",delta);
-        c.center(61+74*i,308,buf,tint(delta),2);
+    c.fill(0, 307, width, 53, Surface);
+    c.fill(0, 307, width, 1, Line);
+
+    // Playing Focus Mode: soften secondary controls while running (still clickable!)
+    const bool quiet = running && !setupOpen && !optionsOpen && !calibrating;
+    const Color secEdge = quiet ? Line : Border;
+    const Color secFg = quiet ? Muted : Text;
+
+    // 1. ONLY Contained Primary CTA (Start/Stop or Run/Pause Demo)
+    const Color ctaBg = running ? Alert : Pocket;
+    const char* ctaLbl = demo ? (running ? s(Str::Pause) : s(Str::RunDemo)) : (running ? s(Str::Stop) : s(Str::Start));
+    flatButton(button, ctaLbl, ctaBg, ctaBg, Void, 1);
+
+    // 2. BPM Stepper (always live editable!)
+    const bool host = settings.mode == Mode::Host;
+    if (!host) std::snprintf(buf, sizeof buf, "%d BPM", settings.bpm);
+    else if (running && !calibrating && display.value) std::snprintf(buf, sizeof buf, "%.1f BPM", display.value / 10.0);
+    else std::snprintf(buf, sizeof buf, "DAW BPM");
+    drawStepper(tempo, buf, !host && !demo, quiet);
+
+    // 3. Grid selector
+    std::snprintf(buf, sizeof buf, "%s 1/%d", s(Str::GridPrefix), settings.division * 4);
+    flatButton(grid, buf, Base, secEdge, demo ? Muted : secFg, 1);
+
+    // 4. Standalone: Click level / Plugin: Offset shortcut
+    if (isStandalone) {
+      static constexpr Str clkStr[4]{Str::ClickOff, Str::ClickLow, Str::ClickMid, Str::ClickHigh};
+      const unsigned lvl = std::min(3u, clickLevel);
+      flatButton(clickBox, s(clkStr[lvl]), Base, secEdge, lvl == 0 ? Muted : secFg, 1);
+    } else if (settings.mode == Mode::First) {
+      flatButton(clickBox, s(Str::FirstHit), Base, Line, Muted, 1);
+    } else {
+      std::snprintf(buf, sizeof buf, "%s %+.1f", s(Str::OffsetPrefix), settings.offset / 10.0);
+      flatButton(clickBox, buf, Base, secEdge, secFg, 1);
+    }
+
+    // 5. Options popover button
+    const bool optHi = optionsOpen || blindMode;
+    flatButton(optionsBtn, s(Str::Options), optionsOpen ? Elevated : Base,
+               optHi ? PocketLine : secEdge, optHi ? Pocket : secFg, 1);
+  }
+
+  void drawPopover() {
+    if (!optionsOpen) return;
+    auto& c = canvas;
+    c.box(popoverBox.L, popoverBox.T, popoverBox.W(), popoverBox.H(), Border, Base);
+    char buf[48];
+    std::snprintf(buf, sizeof buf, "%s: %s", s(Str::BlindOpt), blindMode ? s(Str::On) : s(Str::Off));
+    pillOption(optBlind, buf, blindMode, true, Rush);
+    if (demo)
+      pillOption(optReport, smooth ? s(Str::SmoothOpt) : s(Str::EcoOpt), smooth, true, Pocket);
+    else
+      pillOption(optReport, s(Str::ReportOpt), false, totalCount > 0, Pocket);
+    pillOption(optDemo, demo ? s(Str::LiveOpt) : s(Str::DemoOpt), demo, true, Drag);
+  }
+
+  void drawSetupDrawer() {
+    if (!setupOpen) return;
+    auto& c = canvas;
+    c.dim(0, 42, width, height - 42, Void);
+    c.box(drawerBox.L, drawerBox.T, drawerBox.W(), drawerBox.H(), Border, Base);
+
+    // Header
+    c.fill(drawerBox.L+1, drawerBox.T+1, drawerBox.W()-2, 27, Surface);
+    c.fill(drawerBox.L+1, drawerBox.T+28, drawerBox.W()-2, 1, Line);
+    c.text(drawerBox.L+12, drawerBox.T+8, s(Str::Setup), Bright, 1);
+    flatButton(drawerClose, s(Str::Close), Elevated, Border, Bright, 1);
+
+    // 3 Tabs
+    const Box tabs[3]{tabAudio, tabSync, tabView};
+    const Str tabLbls[3]{Str::TabAudio, Str::TabSync, Str::TabView};
+    for (int i = 0; i < 3; ++i) {
+      const bool act = (setupTab == i);
+      c.fill(tabs[i].L, tabs[i].T, tabs[i].W(), tabs[i].H(), act ? Base : Surface);
+      c.fill(tabs[i].L, tabs[i].B - 2, tabs[i].W(), act ? 2 : 1, act ? Pocket : Line);
+      c.center(tabs[i].MW(), tabs[i].MH(), s(tabLbls[i]), act ? Pocket : Muted, 1);
+    }
+
+    char buf[48];
+    if (setupTab == 0) {
+      // Tab 0: Audio
+      c.text(256, 108, s(Str::InputType), Muted, 1);
+      pillOption(inDi, s(Str::Di), !settings.mic);
+      pillOption(inMic, s(Str::Mic), settings.mic);
+
+      c.text(256, 158, s(Str::Monitor), Muted, 1);
+      const char* monLbl[4]{s(Str::MonOff), "1", "2", s(Str::MonBoth)};
+      const bool monEn = isStandalone && !settings.mic;
+      for (unsigned i = 0; i < 4; ++i)
+        pillOption(monBtns[i], monLbl[i], monitorMask == i, monEn);
+
+      c.text(256, 208, s(Str::Driver), Muted, 1);
+      if (isStandalone) {
+        flatButton(drvBtn, usingAsio ? "ASIO" : "WASAPI", PocketBg, usingAsio ? Pocket : Border,
+                   usingAsio ? Pocket : Text, 1);
+      } else {
+        flatButton(drvBtn, s(Str::DawAudioNote), Surface, Line, Drag, 1);
       }
-      c.text(26,329,"DEMO DATA ONLY",Amber);
-      c.text(280,329,"SWITCH TO LIVE TO MEASURE YOUR INPUT",Ice);
+
+      c.text(256, 258, s(Str::Buffer), Muted, 1);
+      const char* bufLbl[5]{s(Str::DrvDefault), "32", "64", "128", "256"};
+      for (unsigned i = 0; i < 5; ++i)
+        pillOption(bufBtns[i], bufLbl[i], bufferChoice == i, isStandalone && usingAsio);
+
+      if (!isStandalone)
+        c.center(439, 326, s(Str::DawAudioNote), Muted, 1);
       return;
     }
-    const bool host = settings.mode == Mode::Host, first = settings.mode == Mode::First;
-    if (!host) std::snprintf(buf,sizeof buf,"%d BPM",settings.bpm);
-    else if (running && !calibrating && display.value)
-      std::snprintf(buf,sizeof buf,"DAW %.1f BPM",display.value/10.);
-    else std::snprintf(buf,sizeof buf,"DAW TEMPO");
-    stepper(tempo,buf,!host);
-    std::snprintf(buf,sizeof buf,"GRID 1/%d",settings.division*4);
-    key(grid,buf);
-    std::snprintf(buf,sizeof buf,"%d DB",settings.gateDb);
-    stepper(gate,buf,true);
-    key(mic,"MIC",settings.mic);
-    key(direct,"DI",!settings.mic);
-    if (settings.mic) key(autoGate,"AUTO",calibrating && measuringNoise && running);
-    else c.center(autoGate.MW(),288,"AUTO",Border);
-    constexpr const char* labels[]{"FIRST HIT","INTERNAL","DAW"};
-    for (int i=0; i<options; ++i) {
-      const auto& r = reference;
-      key({r.L+r.W()*i/options,r.T,r.L+r.W()*(i+1)/options,r.B},labels[i],settings.mode==Mode(i));
+
+    if (setupTab == 1) {
+      // Tab 1: Gate & Sync
+      c.text(256, 108, s(Str::RefMode), Muted, 1);
+      const Str modeLbl[3]{Str::FirstHit, Str::Internal, Str::Daw};
+      for (int i = 0; i < options; ++i) {
+        const int x0 = reference.L + reference.W() * i / options;
+        const int x1 = reference.L + reference.W() * (i + 1) / options - (i + 1 < options ? 4 : 0);
+        pillOption({x0, reference.T, x1, reference.B}, s(modeLbl[i]), settings.mode == Mode(i));
+      }
+
+      c.text(256, 158, s(Str::Gate), Muted, 1);
+      std::snprintf(buf, sizeof buf, "%d dB", settings.gateDb);
+      drawStepper(gate, buf, !calibrating, false);
+      pillOption(autoGate, s(Str::AutoMeasure), calibrating && measuringNoise && running,
+                 settings.mic && !running && !demo, Rush);
+
+      c.text(256, 208, s(Str::Delay), Muted, 1);
+      const bool delayEn = (settings.mode != Mode::First) && !calibrating;
+      std::snprintf(buf, sizeof buf, "%+.1f ms", settings.offset / 10.0);
+      drawStepper(delay, buf, delayEn, false);
+
+      if (asioDelayTenths >= 0)
+        std::snprintf(buf, sizeof buf, "%s +%.1f", s(Str::ApplyAsio), asioDelayTenths / 10.0);
+      else
+        std::snprintf(buf, sizeof buf, "%s", s(Str::AsioNA));
+      pillOption(asioDelayBtn, buf, false, delayEn && asioDelayTenths >= 0, Pocket);
+      pillOption(measure, s(Str::MeasureDelay), calibrating && !measuringNoise && running,
+                 delayEn && !running && !demo, Rush);
+      return;
     }
-    if (first) c.center(480,330,"FIRST HIT / NO DELAY OFFSET",Muted);
-    else {
-      std::snprintf(buf,sizeof buf,"%+.1f MS",settings.offset/10.);
-      stepper(delay,buf,true);
-      key(measure,calibrating && !measuringNoise && running ? "MEASURING..." : "MEASURE DELAY");
+
+    // Tab 2: View & Tools
+    c.text(256, 108, s(Str::Language), Muted, 1);
+    pillOption(langKoBtn, s(Str::LangKoName), lang == Lang::Ko);
+    pillOption(langEnBtn, "ENGLISH", lang == Lang::En);
+
+    c.text(256, 158, s(Str::ScreenSize), Muted, 1);
+    pillOption(sizeBtns[0], "1X", !isFullscreen && uiScale == 1);
+    pillOption(sizeBtns[1], "2X", !isFullscreen && uiScale == 2);
+    pillOption(sizeBtns[2], s(Str::Full), isFullscreen, isStandalone, Rush);
+
+    c.text(256, 208, s(Str::Tools), Muted, 1);
+    pillOption(toolDemoBtn, demo ? s(Str::LiveOpt) : s(Str::DemoOpt), demo, true, Drag);
+    if (isStandalone) {
+      flatButton(toolMarkBtn, s(Str::MarkF8), Surface, Border, Text, 1);
+      flatButton(toolLogsBtn, s(Str::LogsF9), Surface, Border, Text, 1);
     }
+  }
+
+  void drawReport() {
+    if (!reportOpen) return;
+    auto& c = canvas;
+    c.dim(0, 42, width, height - 42, Void);
+    c.box(reportBox.L, reportBox.T, reportBox.W(), reportBox.H(), Pocket, Base);
+    c.fill(reportBox.L+1, reportBox.T+1, reportBox.W()-2, 29, Surface);
+    c.fill(reportBox.L+1, reportBox.T+30, reportBox.W()-2, 1, Line);
+    c.text(reportBox.L+14, reportBox.T+9, s(Str::ReportTitle), Pocket, 1);
+    flatButton(reportClose, s(Str::Close), Elevated, Border, Bright, 1);
+
+    const double avg = totalCount ? totalSum / totalCount : 0.0;
+    const double var = totalCount ? std::max(0.0, totalSumSq / totalCount - avg * avg) : 0.0;
+    const double sd = std::sqrt(var);
+    const int pct = totalCount ? (totalGood * 100 / totalCount) : 0;
+
+    char buf[32];
+    const Box kpis[4]{
+      {88, 96, 200, 144}, {206, 96, 318, 144}, {324, 96, 436, 144}, {442, 96, 552, 144}
+    };
+    const Str lbls[4]{Str::RepHits, Str::RepAvg, Str::RepSteady, Str::RepPocket};
+    Color valsCol[4]{Bright, tint(avg), sd <= 6.5 ? Pocket : Drag, Pocket};
+    for (int i = 0; i < 4; ++i) {
+      c.box(kpis[i].L, kpis[i].T, kpis[i].W(), kpis[i].H(), Line, Surface);
+      c.center(kpis[i].MW(), kpis[i].T + 14, s(lbls[i]), Muted, 1);
+      if (i == 0) std::snprintf(buf, sizeof buf, "%d", totalCount);
+      else if (i == 1) std::snprintf(buf, sizeof buf, totalCount ? "%+.1f" : "--", avg);
+      else if (i == 2) std::snprintf(buf, sizeof buf, totalCount ? "±%.1f" : "--", sd);
+      else std::snprintf(buf, sizeof buf, "%d%%", pct);
+      c.center(kpis[i].MW(), kpis[i].T + 33, buf, valsCol[i], 1);
+    }
+
+    // 4-beat average bar chart (-25 .. +25 ms)
+    c.box(88, 152, 464, 106, Line, Surface);
+    c.text(100, 160, s(Str::RepByBeat), Text, 1);
+    constexpr int midX = 320, halfW = 140;
+    for (int b = 0; b < 4; ++b) {
+      const int ry = 182 + b * 18;
+      char bl[2]{char('1' + b), '\0'};
+      c.center(112, ry + 6, bl, Text, 1);
+      c.box(midX - halfW, ry, halfW * 2, 12, Line, Void);
+      c.fill(midX, ry + 1, 1, 10, Pocket);
+      if (beatCount[b] > 0) {
+        const double ba = beatSum[b] / beatCount[b];
+        const double cl = std::clamp(ba, -25.0, 25.0);
+        const int bw = std::max(3, int(std::lround(std::abs(cl) * halfW / 25.0)));
+        const int bx = cl >= 0 ? midX : midX - bw;
+        c.fill(bx, ry + 2, bw, 8, tint(ba));
+        std::snprintf(buf, sizeof buf, "%+.1f", ba);
+        c.right(542, ry + 6, buf, tint(ba), 1);
+      } else {
+        c.right(542, ry + 6, "--", Muted, 1);
+      }
+    }
+
+    flatButton(reportRetry, s(Str::Retry), Pocket, Pocket, Void, 1);
   }
 
 protected:
   bool audibleClick = false;
   Canvas canvas;
-  PixelView(bv::Input& stream, bv::Settings& config) : Editor(stream,config) {}
+  PixelView(bv::Input& stream, bv::Settings& config) : Editor(stream, config) {}
   void draw() {
     const auto frame = snapshot();
     canvas.pixels.fill(Base);
     header();
     scope(frame);
     metrics(frame);
-    settingsPanel(frame);
+    bottomBar();
+    drawPopover();
+    drawSetupDrawer();
+    drawReport();
   }
 };
-} // namespace
+} // namespace bvui

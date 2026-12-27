@@ -4,17 +4,31 @@
 #include <cstdint>
 #include <cstring>
 
+#include "Hangul.h"
+#include "Sprites.h"
+
 namespace pixel {
 constexpr int width = 640, height = 360;
 using Byte = std::uint8_t;
+
+// Studio Graphite 16-color indexed palette (role-based semantic slots).
+// Neutral chrome (14% sat), WCAG AA text >= 6.5:1, UI borders >= 3.0:1,
+// Okabe-Ito colorblind-safe Rush (sky blue) / Drag (orange) axis.
 enum Color : Byte {
-  Black, Base, Panel, Shade, Line, Border, Muted, Ice, White,
-  GreenBase, GreenDim, Mint, Cyan, Amber, Red, Blue
+  Void, Base, Surface, Elevated, Line, Border, Muted, Text, Bright,
+  PocketBg, PocketLine, Pocket, Rush, Drag, Alert, Blush,
+  // Compatibility aliases
+  Black = Void, Panel = Surface, Shade = Elevated, Ice = Text, White = Bright,
+  GreenBase = PocketBg, GreenDim = PocketLine, Mint = Pocket, Cyan = Rush,
+  Amber = Drag, Red = Alert, Blue = Blush
 };
 constexpr std::array<std::uint32_t, 16> palette{
-  0x060e18, 0x0c1827, 0x14263a, 0x203750, 0x30516b, 0x4c718a, 0xabc4d3, 0xd2e6f0, 0xe1f4ef,
-  0x0c302e, 0x267861, 0x5cf2af, 0x56d5f6, 0xffc85b, 0xff7170, 0x28619a
+  0x0e1014, 0x15171c, 0x1e2128, 0x282c36, 0x3b414f, 0x626b7e, 0x9ea6b5, 0xdfe3ea, 0xf4f6f9,
+  0x122b23, 0x389474, 0x4ad89d, 0x5cb8f2, 0xf0a448, 0xe86b66, 0xf2a7b8
 };
+
+// Sprite LUT mapping packed 4-bit indices (1..5) to pixel::Color (0 = transparent).
+inline constexpr Color bunnyLut[6]{Void, Void, Bright, Text, Rush, Pocket};
 
 // Hand-drawn 5x7 glyphs. Each byte is a row, bit 4 is the left edge.
 constexpr char alphabet[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-./:%<>[]?";
@@ -68,8 +82,32 @@ constexpr Byte captionGlyphs[][11] = {
 };
 static_assert(sizeof(captionGlyphs) == (sizeof(alphabet)-1)*11);
 
+inline char32_t decodeUtf8(const char*& p) {
+  const auto c0 = static_cast<std::uint8_t>(*p++);
+  if (c0 < 0x80) return c0;
+  if ((c0 & 0xE0) == 0xC0 && p[0]) {
+    const auto c1 = static_cast<std::uint8_t>(*p++);
+    return ((c0 & 0x1Fu) << 6) | (c1 & 0x3Fu);
+  }
+  if ((c0 & 0xF0) == 0xE0 && p[0] && p[1]) {
+    const auto c1 = static_cast<std::uint8_t>(*p++);
+    const auto c2 = static_cast<std::uint8_t>(*p++);
+    return ((c0 & 0x0Fu) << 12) | ((c1 & 0x3Fu) << 6) | (c2 & 0x3Fu);
+  }
+  if ((c0 & 0xF8) == 0xF0 && p[0] && p[1] && p[2]) {
+    const auto c1 = static_cast<std::uint8_t>(*p++);
+    const auto c2 = static_cast<std::uint8_t>(*p++);
+    const auto c3 = static_cast<std::uint8_t>(*p++);
+    return ((c0 & 0x07u) << 18) | ((c1 & 0x3Fu) << 12) | ((c2 & 0x3Fu) << 6) | (c3 & 0x3Fu);
+  }
+  return '?';
+}
+
 struct Canvas {
   std::array<Byte, width*height> pixels{};
+  void set(int x, int y, Color color) {
+    if (x >= 0 && x < width && y >= 0 && y < height) pixels[y*width+x] = color;
+  }
   void fill(int x, int y, int w, int h, Color color) {
     const int left = std::max(x, 0), right = std::min(x+w, width);
     if (left >= right) return;
@@ -78,27 +116,124 @@ struct Canvas {
   }
   void box(int x, int y, int w, int h, Color edge, Color color) {
     fill(x,y,w,h,edge);
-    fill(x+1,y+1,w-2,h-2,color);
+    if (w > 2 && h > 2) fill(x+1,y+1,w-2,h-2,color);
   }
-  static int advance(int scale) { return scale == 1 ? 9 : 6*scale; }
+  void outline(int x, int y, int w, int h, Color edge) {
+    fill(x,y,w,1,edge);
+    fill(x,y+h-1,w,1,edge);
+    fill(x,y,1,h,edge);
+    fill(x+w-1,y,1,h,edge);
+  }
+  // Subtle dark scrim using a 1px checkerboard for drawers/modals
+  void dim(int x, int y, int w, int h, Color color = Void) {
+    const int x0 = std::max(0, x), x1 = std::min(width, x+w);
+    const int y0 = std::max(0, y), y1 = std::min(height, y+h);
+    for (int row = y0; row < y1; ++row)
+      for (int col = x0 + ((row & 1) ? 1 : 0); col < x1; col += 2)
+        pixels[row*width + col] = color;
+  }
+  void sprite32(int x, int y, const std::array<std::uint8_t, 512>& data, const Color* lut = bunnyLut) {
+    for (int row = 0; row < bunnySize; ++row) {
+      for (int pair = 0; pair < 16; ++pair) {
+        const auto byte = data[row*16 + pair];
+        const unsigned hi = byte >> 4, lo = byte & 0x0Fu;
+        if (hi && hi < 6) set(x + pair*2, y + row, lut[hi]);
+        if (lo && lo < 6) set(x + pair*2 + 1, y + row, lut[lo]);
+      }
+    }
+  }
+  // Double-encoded Rush (-1) / Drag (+1) crisp pixel chevron triangle
+  void chevron(int cx, int cy, int dir, int radius, Color fillCol, Color edgeCol, bool hollow = false) {
+    // Draw outer edge border first
+    for (int dy = -radius-1; dy <= radius+1; ++dy) {
+      const int span = std::max(0, radius + 1 - std::abs(dy));
+      if (span <= 0) continue;
+      for (int step = 0; step < span + 1; ++step) {
+        const int px = cx + dir * (step - (radius/2));
+        set(px, cy + dy, edgeCol);
+      }
+    }
+    if (hollow) {
+      // Hollow core for extreme (> ±25ms) alerts
+      for (int dy = -(radius-2); dy <= radius-2; ++dy) {
+        const int span = std::max(0, radius - 1 - std::abs(dy));
+        for (int step = 1; step < span; ++step) {
+          const int px = cx + dir * (step - (radius/2));
+          set(px, cy + dy, Void);
+        }
+      }
+      return;
+    }
+    for (int dy = -radius; dy <= radius; ++dy) {
+      const int span = std::max(0, radius - std::abs(dy));
+      for (int step = 0; step < span + 1; ++step) {
+        const int px = cx + dir * (step - (radius/2));
+        set(px, cy + dy, fillCol);
+      }
+    }
+  }
+  static int advance(int scale) { return scale == 1 ? 8 : 6*scale; }
+  static int hangulScale(int scale) { return scale <= 1 ? 1 : std::max(1, (scale*7 + 5) / 12); }
+  static int charAdvance(char32_t cp, int scale) {
+    if (cp == ' ') return scale == 1 ? 5 : 4*scale;
+    if (cp == '(' || cp == ')' || cp == ':') return scale == 1 ? 6 : 5*scale;
+    if (cp < 0x80) return advance(scale);
+    if (cp == 0x00B7) return 5 * hangulScale(scale); // ·
+    if (cp == 0x25C0 || cp == 0x25B6 || cp == 0x25BE) return 8 * hangulScale(scale); // ◀ ▶ ▾
+    return 12 * hangulScale(scale) + 1;
+  }
+  static int measure(const char* str, int scale = 1, int weight = 0) {
+    if (!str || !*str) return 0;
+    int total = 0;
+    const char* p = str;
+    while (*p) total += charAdvance(decodeUtf8(p), scale);
+    return std::max(0, total - 1 + weight);
+  }
   void text(int x, int y, const char* str, Color color, int scale = 1, int weight = 0) {
+    if (!str) return;
     const int rowsPerGlyph = scale == 1 ? 11 : 7;
     const int columns = scale == 1 ? 7 : 5;
-    for (; *str; ++str, x += advance(scale)) {
-      char c = *str;
-      if (c >= 'a' && c <= 'z') c -= 'a'-'A';
-      const char* p = std::strchr(alphabet,c);
-      if (!p) continue;
-      const auto* rows = scale == 1 ? captionGlyphs[p-alphabet] : glyphs[p-alphabet];
-      for (int r=0; r<rowsPerGlyph; ++r)
-        for (int col=0; col<columns; ++col)
-          if (rows[r] & (1 << (columns-1-col)))
-            fill(x+col*scale,y+r*scale,scale+weight,scale,color);
+    const int hs = hangulScale(scale);
+    const int hOffsetY = (rowsPerGlyph * scale - 12 * hs) / 2;
+    const char* p = str;
+    while (*p) {
+      char32_t cp = decodeUtf8(p);
+      if (cp < 0x80) {
+        if (cp == '(') cp = '[';
+        if (cp == ')') cp = ']';
+        char c = static_cast<char>(cp);
+        if (c >= 'a' && c <= 'z') c -= 'a'-'A';
+        const char* found = std::strchr(alphabet, c);
+        if (found) {
+          const auto* rows = scale == 1 ? captionGlyphs[found-alphabet] : glyphs[found-alphabet];
+          const int pad = (cp == '[' || cp == ']') ? -1 : 0;
+          for (int r = 0; r < rowsPerGlyph; ++r)
+            for (int col = 0; col < columns; ++col)
+              if (rows[r] & (1 << (columns-1-col)))
+                fill(x + pad + col*scale, y + r*scale, scale + weight, scale, color);
+        }
+        x += charAdvance(cp, scale);
+      } else {
+        if (const auto* g = findGlyph12(cp)) {
+          const int leftTrim = (cp == 0x00B7) ? -4*hs : (cp == 0x25C0 || cp == 0x25B6 || cp == 0x25BE) ? -2*hs : 0;
+          for (int r = 0; r < 12; ++r)
+            for (int col = 0; col < 12; ++col)
+              if (g->rows[r] & (1u << (11 - col)))
+                fill(x + leftTrim + col*hs, y + hOffsetY + r*hs, hs + weight, hs, color);
+        }
+        x += charAdvance(cp, scale);
+      }
     }
   }
   void center(int x, int y, const char* str, Color color, int scale = 1, int weight = 0) {
-    const int w = int(std::strlen(str))*advance(scale) - (scale == 1 ? 2 : scale) + weight;
-    text(x-w/2,y-(scale == 1 ? 11 : 7*scale)/2,str,color,scale,weight);
+    const int w = measure(str, scale, weight);
+    const int h = (scale == 1 ? 11 : 7*scale);
+    text(x - w/2, y - h/2, str, color, scale, weight);
+  }
+  void right(int rx, int y, const char* str, Color color, int scale = 1, int weight = 0) {
+    const int w = measure(str, scale, weight);
+    const int h = (scale == 1 ? 11 : 7*scale);
+    text(rx - w, y - h/2, str, color, scale, weight);
   }
 };
 } // namespace pixel

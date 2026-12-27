@@ -1,4 +1,16 @@
 #pragma once
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+#ifdef BV_PIXEL
+#include "Strings.h"
+#endif
+
 // Both editors share all input, session and timing logic.
 namespace bvui {
 using Clock = std::chrono::steady_clock;
@@ -11,11 +23,69 @@ struct Box {
   int MH() const { return (T+B)/2; }
   bool Contains(float x, float y) const { return x >= L && x < R && y >= T && y < B; }
 };
-constexpr int stepWidth = 30;
-constexpr Box source{500, 8, 628, 34}, mode{337, 218, 480, 260}, button{490, 218, 628, 260};
-constexpr Box tempo{12, 272, 192, 304}, grid{200, 272, 325, 304}, gate{333, 272, 487, 304};
-constexpr Box mic{495,272,537,304}, direct{537,272,573,304}, autoGate{577,272,628,304};
-constexpr Box reference{12, 314, 325, 346}, delay{333, 314, 487, 346}, measure{495, 314, 628, 346};
+constexpr int stepWidth = 28;
+
+// Header (Viewing Area)
+constexpr Box statusPill{180, 11, 266, 31};
+constexpr Box langBtn{478, 9, 518, 33};
+constexpr Box setupBtn{524, 9, 582, 33};
+constexpr Box fullBtn{588, 9, 630, 33};
+
+// Bottom 5 Controls (Interaction Area)
+constexpr Box button{12, 313, 126, 347};
+constexpr Box tempo{136, 313, 280, 347};
+constexpr Box grid{290, 313, 398, 347};
+constexpr Box clickBox{408, 313, 520, 347};
+constexpr Box optionsBtn{530, 313, 628, 347};
+
+// Options Popover (above optionsBtn)
+constexpr Box popoverBox{438, 194, 628, 309};
+constexpr Box optBlind{448, 204, 618, 234};
+constexpr Box optReport{448, 238, 618, 268};
+constexpr Box optDemo{448, 272, 618, 302};
+
+// Collapsible 3-Tab Setup Drawer
+constexpr Box drawerBox{244, 44, 634, 356};
+constexpr Box drawerClose{600, 48, 628, 68};
+constexpr Box tabAudio{245, 72, 374, 98};
+constexpr Box tabSync{374, 72, 503, 98};
+constexpr Box tabView{503, 72, 633, 98};
+
+// Tab 0: Audio
+constexpr Box inDi{256, 124, 435, 152};
+constexpr Box inMic{443, 124, 622, 152};
+constexpr Box monBtns[4]{
+  {256, 174, 343, 202}, {349, 174, 436, 202},
+  {442, 174, 529, 202}, {535, 174, 622, 202}
+};
+constexpr Box drvBtn{256, 224, 622, 252};
+constexpr Box bufBtns[5]{
+  {256, 274, 326, 302}, {332, 274, 399, 302}, {405, 274, 472, 302},
+  {478, 274, 545, 302}, {551, 274, 622, 302}
+};
+
+// Tab 1: Gate & Sync
+constexpr Box reference{256, 124, 622, 152};
+constexpr Box gate{256, 174, 514, 202};
+constexpr Box autoGate{522, 174, 622, 202};
+constexpr Box delay{256, 224, 622, 252};
+constexpr Box asioDelayBtn{256, 266, 435, 294};
+constexpr Box measure{443, 266, 622, 294};
+
+// Tab 2: View & Tools
+constexpr Box langKoBtn{256, 124, 435, 152};
+constexpr Box langEnBtn{443, 124, 622, 152};
+constexpr Box sizeBtns[3]{
+  {256, 174, 374, 202}, {380, 174, 498, 202}, {504, 174, 622, 202}
+};
+constexpr Box toolDemoBtn{256, 224, 622, 252};
+constexpr Box toolMarkBtn{256, 262, 435, 290};
+constexpr Box toolLogsBtn{443, 262, 622, 290};
+
+// Summary Report Overlay
+constexpr Box reportBox{76, 58, 564, 302};
+constexpr Box reportClose{528, 64, 556, 84};
+constexpr Box reportRetry{438, 266, 552, 294};
 #else
 using Box = IRECT;
 constexpr int stepWidth = 40;
@@ -51,12 +121,45 @@ protected:
   unsigned beat = 0;
   Clock::time_point started{};
 
+#ifdef BV_PIXEL
+  Lang lang = Lang::En;
+  bool setupOpen = false, optionsOpen = false, reportOpen = false, blindMode = false;
+  int setupTab = 0; // 0=Audio, 1=Sync, 2=View
+  bool isStandalone = false;
+  bool isFullscreen = false;
+  int uiScale = 1;
+  unsigned clickLevel = 0, monitorMask = 0, bufferChoice = 2;
+  bool usingAsio = false;
+  int asioDelayTenths = -1;
+  char statusText[24] = "READY";
+  std::array<std::int64_t, 9> hitStep{};
+  int totalCount = 0, totalGood = 0;
+  double totalSum = 0, totalSumSq = 0;
+  std::array<double, 4> beatSum{};
+  std::array<int, 4> beatCount{};
+#endif
+
+  void resetSessionStats() {
+#ifdef BV_PIXEL
+    totalCount = totalGood = 0;
+    totalSum = totalSumSq = 0;
+    beatSum.fill(0);
+    beatCount.fill(0);
+    hitStep.fill(0);
+#endif
+  }
+
   void begin(bool calibration, bool noise = false) {
     count = meter = 0;
     referenced = noStream = overflow = false;
     running = true;
     calibrating = calibration;
     measuringNoise = noise;
+#ifdef BV_PIXEL
+    reportOpen = false;
+    optionsOpen = false;
+    resetSessionStats();
+#endif
     started = lastInput = Clock::now();
     beat = 0;
     display = {};
@@ -91,6 +194,27 @@ protected:
   }
 
   const char* message() const {
+#ifdef BV_PIXEL
+    if (calibrating) {
+      if (measuringNoise) {
+        if (display.state == State::Measured) return tr(lang, Str::GateApplied);
+        if (display.state == State::Unstable)
+          return -display.value == bv::NoiseMeter::silent ? tr(lang, Str::NoSignal) : tr(lang, Str::TooLoud);
+        return noStream ? tr(lang, Str::NoInput) : tr(lang, Str::Quiet3s);
+      }
+      if (display.state == State::Measured) return tr(lang, Str::DelayApplied);
+      if (display.state == State::Unstable) return tr(lang, Str::DelayUnstable);
+      if (display.state == State::Stereo) return tr(lang, Str::StereoReq);
+      return noStream ? tr(lang, Str::NoInput) : tr(lang, Str::DelayPrompt);
+    }
+    if (!running) return tr(lang, Str::Ready);
+    if (noStream) return settings.mode == Mode::Internal ? tr(lang, Str::VisualOnly) : tr(lang, Str::NoInput);
+    if (settings.mode == Mode::Host) {
+      if (display.state == State::Missing) return tr(lang, Str::NoDaw);
+      if (display.state == State::Paused) return tr(lang, Str::StartDaw);
+    }
+    return referenced ? tr(lang, Str::RefSet) : tr(lang, Str::WaitingFirst);
+#else
     if (calibrating) {
       if (measuringNoise) {
         if (display.state == State::Measured) return "Mic gate applied";
@@ -110,7 +234,9 @@ protected:
       if (display.state == State::Paused) return "Start DAW playback";
     }
     return referenced ? "Reference set" : "Waiting for first hit";
+#endif
   }
+
   unsigned take = 0;
   bool demo = false, referenced = false, overflow = false;
   std::array<double, 9> history{};
@@ -134,17 +260,58 @@ protected:
 
   // Called only by the editor consumer, never on the audio thread.
   virtual void onHit(const bv::Hit&) {}
+#ifdef BV_PIXEL
+  virtual void onLiveChange(bool /*audioRestartNeeded*/) {}
+  virtual void onCycleClick() {}
+  virtual void onSelectMonitor(unsigned) {}
+  virtual void onCycleDriver() {}
+  virtual void onSelectBuffer(unsigned) {}
+  virtual void onToggleFullscreen() {}
+  virtual void onSelectScale(int) {}
+  virtual void onMark() {}
+  virtual void onOpenLogs() {}
+  virtual void onLangChanged() {}
+
+  void setStatusText(const char* text) {
+    if (!text) return;
+    std::snprintf(statusText, sizeof statusText, "%s", text);
+    dirty = true;
+  }
+
+  bool closeOverlays() {
+    if (optionsOpen) { optionsOpen = false; dirty = true; return true; }
+    if (setupOpen) { setupOpen = false; dirty = true; return true; }
+    if (reportOpen) { reportOpen = false; dirty = true; return true; }
+    return false;
+  }
+#endif
 
   void collect() {
     input.drain(take, [&](bv::Hit hit) {
       onHit(hit);
-      if (hit.newSegment) count = 0;
+      if (hit.newSegment) {
+        count = 0;
+        resetSessionStats();
+      }
       if (hit.reference) {
         referenced = true;
         count = 0;
+        resetSessionStats();
       } else {
         std::move_backward(history.begin(), history.end()-1, history.end());
         history[0] = hit.deltaMs;
+#ifdef BV_PIXEL
+        std::move_backward(hitStep.begin(), hitStep.end()-1, hitStep.end());
+        hitStep[0] = hit.step;
+        ++totalCount;
+        totalSum += hit.deltaMs;
+        totalSumSq += hit.deltaMs * hit.deltaMs;
+        if (std::abs(hit.deltaMs) <= 10.0) ++totalGood;
+        const int div = std::max(1, settings.division);
+        const int q = int(((hit.step / div) % 4 + 4) % 4);
+        beatSum[q] += hit.deltaMs;
+        ++beatCount[q];
+#endif
         count = std::min(9, count+1);
       }
       dirty = true;
@@ -187,10 +354,201 @@ protected:
   void resetResults() {
     calibrating = false;
     count = 0;
+    resetSessionStats();
     referenced = overflow = false;
     dirty = true;
   }
 
+#ifdef BV_PIXEL
+  void applyLiveSetting(const bv::Settings& before) {
+    const bool bpmChanged = before.bpm != settings.bpm;
+    const bool modeChanged = before.mode != settings.mode;
+    const bool gridChanged = before.division != settings.division;
+    const bool killMonitor = !before.mic && settings.mic && monitorMask != 0;
+    const bool killClick = modeChanged && settings.mode != Mode::Internal && clickLevel > 0;
+    if (settings.mic) monitorMask = 0;
+    if (settings.mode != Mode::Internal) clickLevel = 0;
+    if (bpmChanged || modeChanged || gridChanged) resetResults();
+    else dirty = true;
+    if (running && !demo && !calibrating) {
+      const bool restartAudio = isStandalone && (killMonitor || killClick || ((bpmChanged || modeChanged) && clickLevel > 0));
+      if (restartAudio) {
+        onLiveChange(true);
+      } else {
+        take = input.start(settings, false);
+        referenced = false;
+        started = Clock::now();
+        onLiveChange(false);
+      }
+    }
+  }
+
+  void toggleDemoMode(bool wantDemo) {
+    if (demo == wantDemo) return;
+    input.stop();
+    demo = wantDemo;
+    running = referenced = overflow = noStream = calibrating = reportOpen = optionsOpen = false;
+    count = meter = 0;
+    resetSessionStats();
+    elapsed = {};
+    dirty = true;
+  }
+
+  void clickSetup(float x, float y, bool shift, bool ctrl) {
+    if (drawerClose.Contains(x, y)) { setupOpen = false; dirty = true; return; }
+    if (tabAudio.Contains(x, y)) { setupTab = 0; dirty = true; return; }
+    if (tabSync.Contains(x, y)) { setupTab = 1; dirty = true; return; }
+    if (tabView.Contains(x, y)) { setupTab = 2; dirty = true; return; }
+
+    const auto before = settings;
+    if (setupTab == 0) {
+      if (inDi.Contains(x, y)) settings.selectMic(false);
+      if (inMic.Contains(x, y)) settings.selectMic(true);
+      if (isStandalone) {
+        for (unsigned i = 0; i < 4; ++i)
+          if (monBtns[i].Contains(x, y)) { onSelectMonitor(i); dirty = true; return; }
+        if (drvBtn.Contains(x, y)) { onCycleDriver(); dirty = true; return; }
+        if (usingAsio) {
+          for (unsigned i = 0; i < 5; ++i)
+            if (bufBtns[i].Contains(x, y)) { onSelectBuffer(i); dirty = true; return; }
+        }
+      }
+      if (before != settings) {
+        if (!demo && !calibrating) applyLiveSetting(before);
+        else { if (settings.mic) monitorMask = 0; dirty = true; }
+      }
+      return;
+    }
+    if (setupTab == 1) {
+      if (reference.Contains(x, y) && !calibrating) {
+        settings.mode = Mode(std::min(options-1, int((x-reference.L)*options/reference.W())));
+      }
+      if (gate.Contains(x, y) && !calibrating)
+        adjust(gate, x, settings.gateDb, 3, -60, -6);
+      if (settings.mic && autoGate.Contains(x, y) && !running && !demo) {
+        setupOpen = false;
+        begin(true, true);
+        return;
+      }
+      if (settings.mode != Mode::First && !calibrating) {
+        if (delay.Contains(x, y))
+          adjust(delay, x, settings.offset, shift ? 100 : ctrl ? 1 : 10, -1500, 1500);
+        if (asioDelayBtn.Contains(x, y) && asioDelayTenths >= 0)
+          settings.offset = std::clamp(asioDelayTenths, -1500, 1500);
+        if (measure.Contains(x, y) && !running && !demo) {
+          setupOpen = false;
+          begin(true);
+          return;
+        }
+      }
+      if (before != settings) {
+        if (!demo && !calibrating) applyLiveSetting(before);
+        else dirty = true;
+      }
+      return;
+    }
+    // Tab 2: View & Tools
+    if (langKoBtn.Contains(x, y) && lang != Lang::Ko) { lang = Lang::Ko; onLangChanged(); dirty = true; return; }
+    if (langEnBtn.Contains(x, y) && lang != Lang::En) { lang = Lang::En; onLangChanged(); dirty = true; return; }
+    if (sizeBtns[0].Contains(x, y)) { onSelectScale(1); dirty = true; return; }
+    if (sizeBtns[1].Contains(x, y)) { onSelectScale(2); dirty = true; return; }
+    if (isStandalone && sizeBtns[2].Contains(x, y)) { onToggleFullscreen(); dirty = true; return; }
+    if (toolDemoBtn.Contains(x, y)) { setupOpen = false; toggleDemoMode(!demo); return; }
+    if (isStandalone && toolMarkBtn.Contains(x, y)) { onMark(); return; }
+    if (isStandalone && toolLogsBtn.Contains(x, y)) { onOpenLogs(); return; }
+  }
+
+  void click(float x, float y, bool shift, bool ctrl)
+  {
+    // 1. Report overlay intercepts clicks when open
+    if (reportOpen) {
+      if (reportClose.Contains(x, y) || !reportBox.Contains(x, y)) {
+        reportOpen = false;
+        dirty = true;
+      } else if (reportRetry.Contains(x, y)) {
+        reportOpen = false;
+        begin(false);
+      }
+      return;
+    }
+
+    // 2. Setup drawer intercepts clicks when open (header buttons stay clickable)
+    if (setupOpen) {
+      if (setupBtn.Contains(x, y)) { setupOpen = false; dirty = true; return; }
+      if (langBtn.Contains(x, y)) { lang = (lang == Lang::Ko ? Lang::En : Lang::Ko); onLangChanged(); dirty = true; return; }
+      if (fullBtn.Contains(x, y)) { onToggleFullscreen(); dirty = true; return; }
+      if (drawerBox.Contains(x, y)) { clickSetup(x, y, shift, ctrl); return; }
+      setupOpen = false;
+      dirty = true;
+      return;
+    }
+
+    // 3. Header controls
+    if (langBtn.Contains(x, y)) { lang = (lang == Lang::Ko ? Lang::En : Lang::Ko); onLangChanged(); dirty = true; return; }
+    if (setupBtn.Contains(x, y)) { optionsOpen = false; setupOpen = true; dirty = true; return; }
+    if (fullBtn.Contains(x, y)) { onToggleFullscreen(); dirty = true; return; }
+    if (statusPill.Contains(x, y)) { optionsOpen = false; setupOpen = true; setupTab = isStandalone ? 0 : 1; dirty = true; return; }
+
+    // 4. Options popover
+    if (optionsOpen) {
+      if (optionsBtn.Contains(x, y)) { optionsOpen = false; dirty = true; return; }
+      if (popoverBox.Contains(x, y)) {
+        if (optBlind.Contains(x, y)) { blindMode = !blindMode; dirty = true; return; }
+        if (optReport.Contains(x, y)) {
+          optionsOpen = false;
+          if (demo) smooth = !smooth;
+          else if (totalCount > 0) reportOpen = true;
+          dirty = true;
+          return;
+        }
+        if (optDemo.Contains(x, y)) { toggleDemoMode(!demo); return; }
+        return;
+      }
+      optionsOpen = false;
+      dirty = true;
+      return;
+    }
+
+    // 5. Bottom 5 controls (ALWAYS editable even while running!)
+    if (optionsBtn.Contains(x, y)) { optionsOpen = true; dirty = true; return; }
+
+    if (!demo && !calibrating) {
+      const auto before = settings;
+      if (settings.mode != Mode::Host && tempo.Contains(x, y))
+        adjust(tempo, x, settings.bpm, shift ? 10 : 1, 40, 240);
+      if (grid.Contains(x, y))
+        settings.division = settings.division == 4 ? 1 : settings.division * 2;
+      if (clickBox.Contains(x, y)) {
+        if (isStandalone) { onCycleClick(); dirty = true; return; }
+        if (settings.mode != Mode::First) { setupOpen = true; setupTab = 1; dirty = true; return; }
+      }
+      if (before != settings) { applyLiveSetting(before); return; }
+    }
+
+    if (!button.Contains(x, y)) return;
+    if (!demo) {
+      noStream = false;
+      lastInput = Clock::now();
+      if (running) {
+        const bool showReport = blindMode && !calibrating;
+        input.stop();
+        collect();
+        meter = 0;
+        running = calibrating = false;
+        if (showReport && totalCount >= 2) reportOpen = true;
+      } else {
+        begin(false);
+      }
+      dirty = true;
+      return;
+    }
+    const auto now = Clock::now();
+    if (running) elapsed += now - start;
+    else start = now;
+    running = !running;
+    dirty = true;
+  }
+#else
   void click(float x, float y, bool shift, bool ctrl)
   {
     if (source.Contains(x, y)) {
@@ -253,6 +611,7 @@ protected:
     running = !running;
     dirty = true;
   }
+#endif
 
   struct Frame {
     int index;
@@ -262,6 +621,12 @@ protected:
     double avg;
     int good;
     bool waiting;
+#ifdef BV_PIXEL
+    int totalN;
+    double sessionAvg;
+    double sessionSd;
+    int totalGood;
+#endif
   };
 
   double reading(int index, int age) const {
@@ -284,7 +649,26 @@ protected:
       sum += delta;
       good += std::abs(delta) <= 10;
     }
+#ifdef BV_PIXEL
+    if (demo) {
+      double sSum = 0, sSq = 0;
+      int sGood = 0;
+      for (int i = 0; i < n; ++i) {
+        const double d = reading(index, i);
+        sSum += d;
+        sSq += d * d;
+        sGood += std::abs(d) <= 10;
+      }
+      const double avgD = n ? sSum / n : 0.;
+      const double varD = n ? std::max(0., sSq / n - avgD * avgD) : 0.;
+      return {index, phase, visible, n, avgD, good, waiting, n, avgD, std::sqrt(varD), sGood};
+    }
+    const double sAvg = totalCount ? totalSum / totalCount : 0.;
+    const double sVar = totalCount ? std::max(0., totalSumSq / totalCount - sAvg * sAvg) : 0.;
+    return {index, phase, visible, n, n ? sum/n : 0., good, waiting, totalCount, sAvg, std::sqrt(sVar), totalGood};
+#else
     return {index, phase, visible, n, n ? sum/n : 0., good, waiting};
+#endif
   }
 };
-}
+} // namespace bvui

@@ -92,4 +92,4 @@ Linux 독립 앱은 시각 박자를 제공하고 플러그인은 입력 신호�
 
 ## 라이선스
 
-BeatVernier는 [Apache License 2.0](LICENSE)을 따릅니다. Linux 빌드는 [iPlug2](https://github.com/iPlug2/iPlug2), RtAudio와 창 제목을 수정한 IPlugEffect 환경설정 리소스를 사용합니다. 선택형 NanoVG 화면에서 사용하는 Roboto Regular는 Apache 2.0 라이선스입니다. 의존성 버전과 체크섬은 [Dependencies.cmake](cmake/Dependencies.cmake)에 있습니다.
+BeatVernier는 [Apache License 2.0](LICENSE)을 따릅니다. Linux 빌드는 [iPlug2](https://github.com/iPlug2/iPlug2), RtAudio와 창 제목을 수정한 IPlugEffect 환경설정 리소스를 사용합니다. 선택형 NanoVG 화면에서 사용하는 Roboto Regular는 Apache 2.0 라이선스입니다. 내장 픽셀 UI(`ui/Hangul.h`)의 12×12 한글 비트맵은 [Noto Sans CJK KR](https://github.com/notofonts/noto-cjk) Regular(SIL Open Font License 1.1)에서 UI 사용 글자만 추출해 생성했습니다. 의존성 버전과 체크섬은 [Dependencies.cmake](cmake/Dependencies.cmake)에 있습니다.
