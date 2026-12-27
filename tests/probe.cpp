@@ -193,6 +193,7 @@ void probeVst(void* lib, bool smoke)
   CHECK(component->initialize(nullptr) == kResultOk);
   IAudioProcessor* p = nullptr;
   CHECK(component->queryInterface(IAudioProcessor_iid, (void**)&p) == kResultOk);
+  CHECK(p->getLatencySamples() == 0);
   IProcessContextRequirements* requirements = nullptr;
   CHECK(component->queryInterface(IProcessContextRequirements_iid, (void**)&requirements) == kResultOk);
   constexpr auto want = IProcessContextRequirements::kNeedProjectTimeMusic |

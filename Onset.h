@@ -21,9 +21,25 @@ class OnsetDetector {
     std::int64_t candidate = -1;
     bool armed = true;
 
-    float threshold(float gate) const { return std::max(gate, 3.5f * background); }
+    // A bright sustained note can have a large crest factor. Require a
+    // new peak above the last full bass cycle, independently in each band.
+    std::array<float, 8> peaks{};
+    float current = 0, sustained = 0;
+    bool quiet = false;
+    void advance(unsigned index) {
+      if (quiet && current == 0) peaks.fill(0);
+      quiet = current == 0;
+      // Exclude the most recent window so the onset's own rising edge
+      // cannot raise its threshold when it straddles a window boundary.
+      sustained = 1.15f * *std::max_element(peaks.begin(), peaks.end());
+      peaks[index] = current;
+      current = 0;
+    }
+
+    float threshold(float gate) const { return std::max({gate, 3.5f * background, sustained}); }
 
     std::int64_t update(float value, float gate, float follow, std::int64_t now, bool blocked) {
+      current = std::max(current, value);
       const float adaptive = 3.5f * background;
       const float limit = threshold(gate);
       background += follow * (value - background);
@@ -31,7 +47,7 @@ class OnsetDetector {
       if (value < 0.5f * limit) armed = true;
       // A sinusoid's peaks are about 1.57 times its rectified mean.
       // Keep those peaks out of the lookback, even under a weak attack.
-      if (blocked || !armed || value < std::max(0.35f * gate, 0.55f * adaptive)) {
+      if (blocked || !armed || value < std::max({0.35f * gate, 0.55f * adaptive, 0.9f * sustained})) {
         candidate = -1;
         return -1;
       }
@@ -40,7 +56,8 @@ class OnsetDetector {
     }
   } wide, transient;
 
-  int lookback = 0;
+  int lookback = 0, window = 0, remaining = 0;
+  unsigned index = 0;
   std::int64_t nextAllowed = 0, lastAbove = -1;
   float gate = 0, follow = 0, lowpass = 0;
 
@@ -79,10 +96,19 @@ public:
     hp1.setup(k, 1.847759f);
     hp2.setup(k, 0.765367f);
     lookback = hz / 500;
+    // Eight windows span ~33 ms, enough for one cycle of a low B.
+    remaining = window = hz / 240;
   }
 
   template<class T>
   std::int64_t detect(T* const* in, int count, int i, std::int64_t now, int holdoff, float& peak) {
+    if (!remaining) {
+      wide.advance(index);
+      transient.advance(index);
+      index = (index + 1) % wide.peaks.size();
+      remaining = window;
+    }
+    --remaining;
     float level = 0, edge = 0;
     bool recovered = false;
     const bool blocked = now < nextAllowed;
@@ -102,6 +128,12 @@ public:
       recovered |= channel.possibleNull && channel.aboveGate;
       channel.possibleNull = false;
       if (std::abs(x) < 0.35f * gate) {
+        // Keep the peak history through low passages in a fading note.
+        // This history alone cannot confirm a hit.
+        if (std::abs(x) > 0.05f * gate) {
+          wide.current = std::max(wide.current, std::abs(x - 0.75f * low));
+          transient.current = std::max(transient.current, std::abs(high));
+        }
         channel.possibleNull = wasAbove && finite && !blocked && transient.armed &&
           std::abs(high) >= transient.threshold(gate);
         continue;

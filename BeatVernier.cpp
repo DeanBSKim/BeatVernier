@@ -28,6 +28,9 @@ using namespace iplug::igraphics;
 
 BeatVernier::BeatVernier(const InstanceInfo& info) : iplug::Plugin(info, MakeConfig(0, 1))
 {
+#ifdef APP_API
+  settings.selectMic(true);
+#endif
 #if defined(CLAP_API)
   // iPlug's private process override discards CLAP validity flags. Decorate
   // this instance's dispatch table before publishing it to the host. The

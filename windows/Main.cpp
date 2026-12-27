@@ -1,4 +1,6 @@
 #include "Capture.h"
+#include "Bitmap.h"
+#include "AudioChoice.h"
 #include "Diagnostics.h"
 #include <windowsx.h>
 #include <chrono>
@@ -7,50 +9,155 @@
 #include "ui/PixelView.h"
 
 namespace {
-constexpr wchar_t title[] = L"BeatVernier 0.3.1 - Windows Test";
+constexpr wchar_t title[] = L"BeatVernier 0.5.1";
 constexpr DWORD style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-enum Command { Logs=1, Mark, Refresh, Small, Large, Default=100 };
+enum Command { Logs=1, Mark, Refresh, Small, Large, RefreshOutput, LowLatency,
+               Monitor=10, Click=20, Buffer=30, Panel=40, Scan=41, Default=100, OutputDefault=400, Driver=700, Route=1000 };
 constexpr UINT timer = 1;
 
 class App final : private bvui::PixelView {
   HWND window{};
   HMENU menu = CreateMenu(), sources = CreatePopupMenu();
+  HMENU sinks = CreatePopupMenu(), monitoring = CreatePopupMenu(), clicks = CreatePopupMenu();
+  HMENU drivers = CreatePopupMenu();
+  std::vector<win::asio::Device> asio;
+  unsigned backend=Driver, bufferChoice=2;
+  static constexpr auto& samples=win::AudioChoice::buffers;
+  bool rememberRoute=false;
+  bool lowLatency = true;
   int scale = 1;
   win::Diagnostics& log;
   win::Capture capture;
-  std::vector<win::Endpoint> endpoints;
+  std::vector<win::Endpoint> endpoints, outputs;
+  unsigned output = OutputDefault, monitor = 0, clickLevel = 0;
   unsigned selected = Default, hits = 0, scored = 0;
   double sum = 0;
   bool startedLive = false, formatLogged = false, warned = false;
   int maxMeter = 0, intervalPeak = 0;
   ULONGLONG nextReport = 0;
   unsigned marks = 0;
-  struct Bitmap {
-    BITMAPINFOHEADER header{};
-    RGBQUAD colors[256]{};
-  } image;
+  win::Bitmap image;
 
   void onHit(const bv::Hit& h) override {
     log.hit(take,++hits,h,capture.format.hz,settings);
     if (!h.reference) { ++scored; sum += h.deltaMs; }
   }
 
-  void refresh() {
-    while (GetMenuItemCount(sources)>0) DeleteMenu(sources,0,MF_BYPOSITION);
-    selected = Default;
-    auto status = win::devices(endpoints);
-    log.event("enumerate devices=%u hr=0x%08lX",unsigned(endpoints.size()),DWORD(status));
-    AppendMenuW(sources,MF_STRING|MF_CHECKED,Default,L"Windows default");
-    for (size_t i=0;i<endpoints.size();++i) {
+  void refresh(bool playback) {
+    HMENU devices = playback ? sinks : sources;
+    auto& list = playback ? outputs : endpoints;
+    auto& choice = playback ? output : selected;
+    const unsigned base = playback ? OutputDefault : Default;
+    while (GetMenuItemCount(devices)>0) DeleteMenu(devices,0,MF_BYPOSITION);
+    choice = base;
+    auto status = win::devices(list,playback ? eRender : eCapture);
+    log.event("enumerate flow=%s devices=%u hr=0x%08lX",playback?"out":"in",unsigned(list.size()),DWORD(status));
+    AppendMenuW(devices,MF_STRING|MF_CHECKED,base,L"Windows default");
+    for (size_t i=0;i<list.size();++i) {
       std::wstring label;
-      for (wchar_t c : endpoints[i].label) {
+      for (wchar_t c : list[i].label) {
         if (c==L'&') label+=c;
         label+=c;
       }
-      AppendMenuW(sources,MF_STRING,Default+1+i,label.c_str());
+      AppendMenuW(devices,MF_STRING,base+1+i,label.c_str());
     }
-    AppendMenuW(sources,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(sources,MF_STRING,Refresh,L"Refresh inputs");
+    AppendMenuW(devices,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(devices,MF_STRING,playback?RefreshOutput:Refresh,playback?L"Refresh outputs":L"Refresh inputs");
+  }
+
+  std::wstring driverLabel(unsigned i) const {
+    std::wstring label=L"ASIO / ";
+    for (auto c:asio[i].name) {
+      if (c==L'&') label+=c;
+      label+=c;
+    }
+    return label;
+  }
+
+  // Make the audio path explicit at the point where monitoring is enabled.
+  // In shared mode, each channel gets a choice of installed ASIO drivers.
+  void buildMonitorMenu() {
+    while (GetMenuItemCount(monitoring)>0) DeleteMenu(monitoring,0,MF_BYPOSITION);
+    AppendMenuW(monitoring,MF_STRING,Monitor,L"Off");
+    constexpr const wchar_t* channels[]{L"Input 1",L"Input 2",L"Inputs 1 + 2"};
+    for (unsigned ch=0;ch<3;++ch) {
+      if (backend==Driver && !asio.empty()) {
+        HMENU routes=CreatePopupMenu();
+        for (unsigned i=0;i<asio.size();++i)
+          AppendMenuW(routes,MF_STRING,Route+3*i+ch,driverLabel(i).c_str());
+        AppendMenuW(routes,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(routes,MF_STRING,Monitor+1+ch,L"WASAPI shared (more delay)");
+        AppendMenuW(monitoring,MF_POPUP,UINT_PTR(routes),channels[ch]);
+      } else AppendMenuW(monitoring,MF_STRING,Monitor+1+ch,channels[ch]);
+    }
+    AppendMenuW(monitoring,MF_SEPARATOR,0,nullptr);
+    if (backend==Driver)
+      AppendMenuW(monitoring,MF_STRING,LowLatency,L"WASAPI: request shorter period");
+    AppendMenuW(monitoring,MF_GRAYED,0,L"DI only / use headphones");
+  }
+
+  void selectDriver(unsigned cmd,unsigned channel=0) {
+    backend=cmd;
+    monitor=channel;
+    rememberRoute=false;
+    if (backend!=Driver) settings.selectMic(false);
+    else if (!win::AudioChoice{}.save(log.audioPath,asio)) log.event("audio_settings clear_failed");
+    buildMonitorMenu();
+    resetResults();
+    soundMenu();
+  }
+
+  void scan() {
+    while (GetMenuItemCount(drivers)>0) DeleteMenu(drivers,0,MF_BYPOSITION);
+    asio=win::asio::devices();
+    const auto saved=win::AudioChoice::load(log.audioPath,asio);
+    backend=Driver+saved.device;
+    bufferChoice=saved.buffer;
+    monitor=0;
+    if (saved.device) settings.selectMic(false);
+    buildMonitorMenu();
+    log.event("asio_enumerate devices=%u restored_index=%u",unsigned(asio.size()),saved.device);
+    AppendMenuW(drivers,MF_STRING,Driver,L"Windows shared (WASAPI)");
+    for (unsigned i=0;i<asio.size();++i) {
+      auto label=driverLabel(i);
+      AppendMenuW(drivers,MF_STRING,Driver+i+1,label.c_str());
+    }
+    if (asio.empty()) AppendMenuW(drivers,MF_GRAYED,0,L"No 64-bit ASIO driver installed");
+    AppendMenuW(drivers,MF_STRING,Scan,L"Refresh drivers");
+    AppendMenuW(drivers,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(drivers,MF_STRING,Panel,L"ASIO control panel...");
+    for (unsigned i=0;i<5;++i) {
+      auto label=i ? std::to_wstring(samples[i])+L" samples" : std::wstring(L"Driver default");
+      AppendMenuW(drivers,MF_STRING,Buffer+i,label.c_str());
+    }
+  }
+
+  void soundMenu() {
+    if (audibleClick != (clickLevel != 0)) {
+      audibleClick = clickLevel != 0;
+      dirty = true;
+    }
+    static constexpr const wchar_t* labels[]{L"&Monitor Off",L"&Monitor 1",L"&Monitor 2",L"&Monitor 1+2"};
+    static constexpr const wchar_t* levels[]{L"&Click Off",L"&Click Low",L"&Click Mid",L"&Click High"};
+    ModifyMenuW(menu,2,MF_BYPOSITION|MF_POPUP,UINT_PTR(monitoring),labels[monitor]);
+    ModifyMenuW(menu,3,MF_BYPOSITION|MF_POPUP,UINT_PTR(clicks),levels[clickLevel]);
+    CheckMenuRadioItem(monitoring,0,3,monitor,MF_BYPOSITION);
+    CheckMenuRadioItem(clicks,Click,Click+3,Click+clickLevel,MF_BYCOMMAND);
+    CheckMenuItem(monitoring,LowLatency,MF_BYCOMMAND|(lowLatency?MF_CHECKED:MF_UNCHECKED));
+    const bool native=backend!=Driver;
+    CheckMenuRadioItem(drivers,Driver,Driver+unsigned(asio.size()),backend,MF_BYCOMMAND);
+    CheckMenuRadioItem(drivers,Buffer,Buffer+4,Buffer+bufferChoice,MF_BYCOMMAND);
+    ModifyMenuW(menu,4,MF_BYPOSITION|MF_POPUP,UINT_PTR(drivers),native?L"&ASIO":L"&Driver");
+    for (unsigned i=0;i<5;++i) {
+      EnableMenuItem(drivers,Buffer+i,MF_BYCOMMAND|(native?MF_ENABLED:MF_GRAYED));
+      const bool disabled=startedLive || (i<2 ? native : demo || running);
+      EnableMenuItem(menu,i,MF_BYPOSITION|(disabled?MF_GRAYED:MF_ENABLED));
+    }
+    EnableMenuItem(drivers,Panel,MF_BYCOMMAND|(native?MF_ENABLED:MF_GRAYED));
+    if (window) {
+      DrawMenuBar(window);
+      if (!startedLive) updateTitle();
+    }
   }
 
   void beginCapture() {
@@ -59,14 +166,49 @@ class App final : private bvui::PixelView {
     maxMeter = intervalPeak = 0;
     nextReport = GetTickCount64()+1000;
     startedLive = true;
+    rememberRoute=backend!=Driver && monitor && !calibrating;
     formatLogged = false;
-    log.event("start take=%u mode=%s input_index=%u bpm=%d grid=1/%d gate_db=%d offset_ms=%.1f",
-              take,calibrating?"calibration":settings.mode==bv::Mode::First?"first":"internal",
+    log.event("start take=%u mode=%s input_index=%u bpm=%d grid=1/%d gate_db=%d offset_ms=%.1f profile=%s",
+              take,calibrating?(measuringNoise?"noise":"calibration"):settings.mode==bv::Mode::First?"first":"internal",
               selected-Default,settings.bpm,4*settings.division,settings.gateDb,
-              settings.mode==bv::Mode::First?0.:settings.offset/10.);
-    EnableMenuItem(menu,0,MF_BYPOSITION|MF_GRAYED);
-    DrawMenuBar(window);
-    capture.start(selected==Default ? L"" : endpoints[selected-Default-1].id);
+              settings.mode==bv::Mode::First?0.:settings.offset/10.,settings.mic?"mic":"di");
+    soundMenu();
+    constexpr float gains[]{0.f,.04f,.10f,.20f};
+    const bv::Playback sound = calibrating ? bv::Playback{} :
+      bv::Playback{settings.mic ? 0u : monitor,gains[clickLevel],settings.bpm,lowLatency};
+    if (backend!=Driver)
+      log.event("playback take=%u monitor_mask=%u click_level=%u",take,sound.monitor,calibrating?0u:clickLevel);
+    else log.event("playback take=%u output_index=%u monitor_mask=%u click_level=%u low_latency=%d",
+              take,output-OutputDefault,sound.monitor,calibrating?0u:clickLevel,int(sound.monitor && sound.lowLatency));
+    log.event("driver take=%u api=%s index=%u requested_frames=%u", take,
+              backend==Driver?"WASAPI":"ASIO",backend-Driver,backend==Driver?0:samples[bufferChoice]);
+    capture.start(selected==Default ? L"" : endpoints[selected-Default-1].id,
+                  output==OutputDefault ? L"" : outputs[output-OutputDefault-1].id,sound,window,
+                  backend==Driver?nullptr:&asio[backend-Driver-1],samples[bufferChoice]);
+  }
+
+  void updateTitle() {
+    const bool live=startedLive && capture.online.load();
+    wchar_t label[512]{};
+    if (backend==Driver) {
+      const auto* hint=asio.empty()?L"":L"  |  ASIO available in Monitor";
+      if (live)
+        std::swprintf(label,512,L"%ls  |  WASAPI shared  |  %.2f ms input period%ls",
+                      title,capture.format.period/10000.,hint);
+      else std::swprintf(label,512,L"%ls  |  WASAPI shared%ls",title,hint);
+    } else {
+      const auto& d=capture.direct;
+      const auto* name=asio[backend-Driver-1].name.c_str();
+      wchar_t delay[96]{};
+      if (live && d.outs && d.inputDelay>=0 && d.outputDelay>=0)
+        std::swprintf(delay,96,L"  |  Driver IN %.2f / OUT %.2f ms",
+                      1000.*d.inputDelay/d.hz,1000.*d.outputDelay/d.hz);
+      if (live)
+        std::swprintf(label,512,L"%ls  |  ASIO  |  %u Hz / %u samples%ls  |  %ls",
+                      title,d.hz,d.frames,delay,name);
+      else std::swprintf(label,512,L"%ls  |  ASIO  |  %ls",title,name);
+    }
+    SetWindowTextW(window,label);
   }
 
   void writeFormat() {
@@ -74,6 +216,21 @@ class App final : private bvui::PixelView {
       const auto& f = capture.format;
       log.event("stream hz=%u channels=%u format=%s%u buffer_frames=%u period_ms=%.3f latency_ms=%.3f",
                 f.hz,f.channels,f.floating?"float":"pcm",f.bits,f.buffer,f.period/10000.,f.latency/10000.);
+      const auto& sink = capture.outputFormat;
+      if (sink.hz)
+        log.event("output hz=%u channels=%u buffer_frames=%u period_ms=%.3f latency_ms=%.3f",
+                  sink.hz,sink.channels,sink.buffer,sink.period/10000.,sink.latency/10000.);
+      updateTitle();
+      if (capture.usingAsio) {
+        auto& d=capture.direct;
+        log.event("asio actual_frames=%u preferred_frames=%ld input_latency_frames=%ld "
+                  "output_latency_frames=%ld output_ready=%d extra_queue_frames=0",
+                  d.frames,d.preferred,d.inputDelay,d.outputDelay,int(d.early));
+        if (d.outs && d.inputDelay>=0 && d.outputDelay>=0)
+          log.event("asio driver_reported_io_ms=%.3f",1000.*(double(d.inputDelay)+d.outputDelay)/d.hz);
+      } else if (sink.hz && monitor)
+        log.event("monitor input_period_hr=0x%08lX output_period_hr=0x%08lX target_frames=%u target_ms=%.3f mmcss=%d",
+                  DWORD(f.shortPeriod),DWORD(sink.shortPeriod),sink.target,1000.*sink.target/sink.hz,int(capture.mmcss));
       formatLogged = true;
     }
   }
@@ -84,8 +241,29 @@ class App final : private bvui::PixelView {
     writeFormat();
     input.stop();
     collect();
+    if (capture.usingAsio)
+      log.event("asio_end error=%ld reset=%ld overloads=%u",capture.direct.error,
+                capture.direct.resetReason(),capture.direct.xruns());
+    if (capture.outputFormat.hz)
+      log.event("playback_end frames=%lld clicks=%lld monitor_starved=%u monitor_dropped=%u",
+                (long long)capture.mixer.rendered(),(long long)capture.mixer.clicks(),
+                capture.mixer.starved,capture.mixer.dropped);
+    const auto& mix = capture.mixer;
+    if (mix.blocks) {
+      const double inMs = 1000./capture.format.hz, outMs = 1000./capture.outputFormat.hz;
+      log.event("monitor_end trimmed_frames=%u fifo_after_avg_ms=%.3f fifo_after_max_ms=%.3f "
+                "padding_before_avg_ms=%.3f padding_before_max_ms=%.3f",
+                mix.trimmed,mix.queueSum*inMs/mix.blocks,mix.maxQueue*inMs,
+                mix.paddingSum*outMs/mix.blocks,mix.maxPadding*outMs);
+    }
     auto status = input.display(take);
-    if (calibrating) {
+    if (calibrating && measuringNoise) {
+      if (!running && (status.state==bv::State::Measured || status.state==bv::State::Unstable)) {
+        const char* result = status.state==bv::State::Measured?"applied":
+          -status.value==bv::NoiseMeter::silent?"no_signal":"too_loud";
+        log.event("noise take=%u result=%s floor_dbfs=%d gate_db=%d",take,result,-status.value,settings.gateDb);
+      } else log.event("noise take=%u result=cancelled gate_db=%d",take,settings.gateDb);
+    } else if (calibrating) {
       const char* result = status.state==bv::State::Measured?"measured":
         status.state==bv::State::Unstable?"unstable":status.state==bv::State::Stereo?"mono":"cancelled";
       log.event("calibration result=%s pairs=%u measured_ms=%.1f",result,status.phase,status.value/10.);
@@ -96,12 +274,20 @@ class App final : private bvui::PixelView {
               capture.packets,capture.frames,capture.silentFrames,capture.maxPacket,
               capture.stage,DWORD(capture.result));
     startedLive = false;
-    EnableMenuItem(menu,0,MF_BYPOSITION|MF_ENABLED);
-    DrawMenuBar(window);
+    updateTitle();
+    soundMenu();
   }
 
   void tick() {
-    if (startedLive) writeFormat();
+    if (startedLive) {
+      capture.poll();
+      writeFormat();
+      if (rememberRoute && !capture.finished.load() && capture.latestFrame.load()>0) {
+        rememberRoute=false;
+        const win::AudioChoice route{backend-Driver,bufferChoice};
+        if (!route.save(log.audioPath,asio)) log.event("audio_settings save_failed");
+      }
+    }
     if (changed()) {
       draw();
       InvalidateRect(window,nullptr,FALSE);
@@ -117,7 +303,9 @@ class App final : private bvui::PixelView {
       }
       if (!running) stopCapture("complete");
       else if (capture.finished.load()) {
-        const bool visual = !capture.online.load() && settings.mode == bv::Mode::Internal && !calibrating;
+        const bool soundError = !std::strncmp(capture.stage,"output_",7);
+        const bool missing = !std::strcmp(capture.stage,"input_2_missing");
+        const bool visual = !capture.usingAsio && !soundError && !missing && !capture.online.load() && settings.mode == bv::Mode::Internal && !calibrating;
         stopCapture("input_error");
         if (visual) {
           noStream = true;
@@ -127,7 +315,22 @@ class App final : private bvui::PixelView {
           meter = 0;
         }
         dirty = true;
+        soundMenu();
         wchar_t message[512];
+        if (capture.usingAsio && !missing) {
+          std::swprintf(message,512,L"ASIO stopped (%hs, 0x%08lX, driver %ld).\n"
+            L"Close other audio apps, check the device and restart. Try Driver default or Windows shared.",
+            capture.stage,DWORD(capture.result),capture.direct.error);
+          MessageBoxW(window,message,title,MB_ICONWARNING);
+          return;
+        }
+        if (soundError || missing) {
+          std::swprintf(message,512,L"Audio stopped (0x%08lX, %hs).\n%ls",DWORD(capture.result),capture.stage,
+            missing ? L"Mono input. Select Monitor > Input 1." :
+            L"Check Output or turn Monitor and Click off, then press Start.");
+          MessageBoxW(window,message,title,MB_ICONWARNING);
+          return;
+        }
         std::swprintf(message,512,L"Input error 0x%08lX (%hs).\n%ls\n\nCheck Input and Windows microphone permissions. "
                      L"Use Open logs to view details.",DWORD(capture.result),capture.stage,
                      visual?L"Continuing in visual-only mode.":L"Capture stopped. Check the input device and restart the take.");
@@ -146,20 +349,16 @@ class App final : private bvui::PixelView {
     if (stop) stopCapture("user");
     const bool wasLive = !demo && running, wasDemo = demo, moving = running;
     click(float(x),float(y),GetKeyState(VK_SHIFT)<0,GetKeyState(VK_CONTROL)<0);
+    if (settings.mic) monitor = 0;
+    if (settings.mode != bv::Mode::Internal) clickLevel = 0;
     if (!wasLive && !demo && running) beginCapture();
+    else soundMenu();
     if (wasDemo!=demo || (demo && (moving!=running || bvui::mode.Contains(x,y))))
       log.event("view=%s running=%d smooth=%d",demo?"demo":"live",int(running),int(smooth));
     tick();
   }
 
-  void paint() {
-    PAINTSTRUCT ps{};
-    HDC dc = BeginPaint(window,&ps);
-    SetStretchBltMode(dc,COLORONCOLOR);
-    StretchDIBits(dc,0,0,pixel::width*scale,pixel::height*scale,0,0,pixel::width,pixel::height,
-                  canvas.pixels.data(),reinterpret_cast<BITMAPINFO*>(&image),DIB_RGB_COLORS,SRCCOPY);
-    EndPaint(window,&ps);
-  }
+  void paint() { image.paint(window,canvas,scale); }
 
   void resize(int factor) {
     scale = factor;
@@ -188,8 +387,49 @@ class App final : private bvui::PixelView {
       SetWindowTextW(window,label);
       SetTimer(window,2,1200,nullptr);
     } else if (cmd==Small || cmd==Large) resize(cmd==Small?1:2);
-    else if (!startedLive && cmd==Refresh) refresh();
-    else if (!startedLive && cmd>=Default && cmd-Default<=endpoints.size()) {
+    else if (startedLive) return;
+    else if (cmd==Scan) { scan(); resetResults(); soundMenu(); }
+    else if (cmd>=Route && (cmd-Route)/3<asio.size() && !running && !demo && backend==Driver) {
+      selectDriver(Driver+1+(cmd-Route)/3,1+(cmd-Route)%3);
+    }
+    else if (cmd>=Driver && cmd-Driver<=asio.size() && !running && !demo) {
+      selectDriver(cmd);
+    } else if (cmd>=Buffer && cmd<Buffer+5) {
+      bufferChoice=cmd-Buffer;
+      soundMenu();
+    } else if (cmd==Panel && backend!=Driver) {
+      win::asio::Instance instance;
+      if (FAILED(win::asio::connect(asio[backend-Driver-1],window,instance)) || instance->panel()!=0)
+        MessageBoxW(window,L"Cannot open ASIO panel. Try the manufacturer's settings app.",title,MB_ICONWARNING);
+    }
+    else if (cmd==Refresh || cmd==RefreshOutput) refresh(cmd==RefreshOutput);
+    else if (cmd==LowLatency && !demo && !running) {
+      lowLatency = !lowLatency;
+      soundMenu();
+    }
+    else if (cmd>=Monitor && cmd<=Monitor+3 && !demo && !running) {
+      if (cmd!=Monitor && settings.mic) {
+        MessageBoxW(window,L"Select DI next to MIC to monitor your bass.\n"
+                           L"Use headphones and start at low volume to avoid feedback.",
+                    title,MB_ICONINFORMATION);
+        return;
+      }
+      monitor = cmd-Monitor;
+      soundMenu();
+    } else if (cmd>=Click && cmd<=Click+3 && !demo && !running) {
+      clickLevel = cmd-Click;
+      // A click must not wait for the first note to establish its origin.
+      if (clickLevel && settings.mode!=bv::Mode::Internal) {
+        settings.mode = bv::Mode::Internal;
+        resetResults();
+      }
+      soundMenu();
+      tick();
+    } else if (cmd>=OutputDefault && cmd-OutputDefault<=outputs.size()) {
+      output = cmd;
+      CheckMenuRadioItem(sinks,OutputDefault,OutputDefault+UINT(outputs.size()),output,MF_BYCOMMAND);
+      log.event("selected output_index=%u",output-OutputDefault);
+    } else if (cmd>=Default && cmd-Default<=endpoints.size()) {
       selected = cmd;
       CheckMenuRadioItem(sources,Default,Default+UINT(endpoints.size()),selected,MF_BYCOMMAND);
       log.event("selected input_index=%u",selected-Default);
@@ -208,7 +448,7 @@ class App final : private bvui::PixelView {
       case WM_PAINT: app->paint(); return 0;
       case WM_TIMER:
         if (w==timer) app->tick();
-        else { KillTimer(hwnd,2); SetWindowTextW(hwnd,title); }
+        else { KillTimer(hwnd,2); app->updateTitle(); }
         return 0;
       case WM_LBUTTONDOWN:
         app->press(GET_X_LPARAM(l)/app->scale,GET_Y_LPARAM(l)/app->scale);
@@ -241,18 +481,21 @@ public:
     cls.hCursor = LoadCursorW(nullptr,IDC_ARROW);
     cls.lpszClassName = L"BeatVernierWin";
     if (!RegisterClassW(&cls)) return 3;
-    image.header.biSize = sizeof(BITMAPINFOHEADER);
-    image.header.biWidth = pixel::width;
-    image.header.biHeight = -pixel::height;
-    image.header.biPlanes = 1;
-    image.header.biBitCount = 8;
-    image.header.biClrUsed = UINT(pixel::palette.size());
-    for (size_t i=0; i<pixel::palette.size(); ++i) {
-      auto c = pixel::palette[i];
-      image.colors[i] = {BYTE(c),BYTE(c>>8),BYTE(c>>16),0};
-    }
-    refresh();
+    refresh(false);
+    refresh(true);
+    AppendMenuW(clicks,MF_STRING,Click,L"Off");
+    AppendMenuW(clicks,MF_STRING,Click+1,L"Low");
+    AppendMenuW(clicks,MF_STRING,Click+2,L"Medium");
+    AppendMenuW(clicks,MF_STRING,Click+3,L"High");
+    AppendMenuW(clicks,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(clicks,MF_GRAYED,0,L"Click uses Internal tempo");
     AppendMenuW(menu,MF_POPUP,UINT_PTR(sources),L"&Input");
+    AppendMenuW(menu,MF_POPUP,UINT_PTR(sinks),L"&Output");
+    AppendMenuW(menu,MF_POPUP,UINT_PTR(monitoring),L"Monitor");
+    AppendMenuW(menu,MF_POPUP,UINT_PTR(clicks),L"Click");
+    scan();
+    AppendMenuW(menu,MF_POPUP,UINT_PTR(drivers),L"&Driver");
+    soundMenu();
     AppendMenuW(menu,MF_STRING,Small,L"1x");
     AppendMenuW(menu,MF_STRING,Large,L"2x");
     AppendMenuW(menu,MF_STRING,Mark,L"Mark (F8)");
@@ -262,6 +505,7 @@ public:
     RECT area{};
     SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0);
     resize(area.right>=1310 && area.bottom>=810?2:1);
+    updateTitle();
     tick();
     ShowWindow(window,SW_SHOWNORMAL);
     SetTimer(window,timer,16,nullptr);
@@ -292,6 +536,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR args,int) {
   log.event("COM hr=0x%08lX",DWORD(hr));
   bv::Input input;
   bv::Settings settings;
+  settings.selectMic(true);
   auto app = std::make_unique<App>(input,settings,log);
   int result = app->run(instance);
   if (result) log.event("window_error code=%d win32=%lu",result,GetLastError());

@@ -14,6 +14,7 @@ struct Box {
 constexpr int stepWidth = 30;
 constexpr Box source{500, 8, 628, 34}, mode{337, 218, 480, 260}, button{490, 218, 628, 260};
 constexpr Box tempo{12, 272, 192, 304}, grid{200, 272, 325, 304}, gate{333, 272, 487, 304};
+constexpr Box mic{495,272,537,304}, direct{537,272,573,304}, autoGate{577,272,628,304};
 constexpr Box reference{12, 314, 325, 346}, delay{333, 314, 487, 346}, measure{495, 314, 628, 346};
 #else
 using Box = IRECT;
@@ -25,6 +26,7 @@ const IRECT source{573, 16, 728, 55};
 const IRECT tempo{32, 431, 214, 475};
 const IRECT grid{230, 431, 337, 475};
 const IRECT gate{353, 431, 527, 475};
+const IRECT mic{547,431,607,475}, direct{607,431,655,475}, autoGate{660,431,728,475};
 const IRECT reference{32, 497, 337, 541};
 const IRECT delay{353, 497, 527, 541};
 const IRECT measure{547, 497, 728, 541};
@@ -45,21 +47,22 @@ protected:
   bv::Input& input;
   bv::Settings& settings;
   bv::Input::Display display{};
-  bool calibrating = false;
+  bool calibrating = false, measuringNoise = false;
   unsigned beat = 0;
   Clock::time_point started{};
 
-  void begin(bool calibration) {
+  void begin(bool calibration, bool noise = false) {
     count = meter = 0;
     referenced = noStream = overflow = false;
     running = true;
     calibrating = calibration;
+    measuringNoise = noise;
     started = lastInput = Clock::now();
     beat = 0;
     display = {};
     auto config = settings;
     if (calibrating) config.mode = Mode::Measure;
-    take = input.start(config);
+    take = input.start(config, noise);
     dirty = true;
   }
 
@@ -78,7 +81,10 @@ protected:
     display = next;
     beat = current;
     if (calibrating && (display.state == State::Measured || display.state == State::Unstable)) {
-      if (display.state == State::Measured) settings.offset = display.value;
+      if (display.state == State::Measured) {
+        if (measuringNoise) settings.gateDb = bv::NoiseMeter::gateDb(-display.value);
+        else settings.offset = display.value;
+      }
       input.stop();
       running = false;
     }
@@ -86,6 +92,12 @@ protected:
 
   const char* message() const {
     if (calibrating) {
+      if (measuringNoise) {
+        if (display.state == State::Measured) return "Mic gate applied";
+        if (display.state == State::Unstable)
+          return -display.value == bv::NoiseMeter::silent ? "No signal - retry" : "Too loud - retry";
+        return noStream ? "Check audio input" : "Stay quiet for 3s";
+      }
       if (display.state == State::Measured) return "Delay applied";
       if (display.state == State::Unstable) return "Unstable delay - retry";
       if (display.state == State::Stereo) return "Stereo input required";
@@ -153,7 +165,10 @@ protected:
     if (running && !demo) {
       collect();
       updateStatus();
-      if (Clock::now() >= nextMeter) {
+      if (!running) {
+        meter = 0;
+        noStream = false;
+      } else if (Clock::now() >= nextMeter) {
         const auto level = input.readLevel();
         if (level) lastInput = Clock::now();
         const bool stale = Clock::now() - lastInput > std::chrono::milliseconds(750);
@@ -167,6 +182,13 @@ protected:
       }
     }
     return dirty || (demo && running && (smooth || millis() / 250 != lastStep));
+  }
+
+  void resetResults() {
+    calibrating = false;
+    count = 0;
+    referenced = overflow = false;
+    dirty = true;
   }
 
   void click(float x, float y, bool shift, bool ctrl)
@@ -184,6 +206,12 @@ protected:
     }
     if (!demo && !running) {
       const auto before = settings;
+      if (mic.Contains(x,y)) settings.selectMic(true);
+      if (direct.Contains(x,y)) settings.selectMic(false);
+      if (settings.mic && autoGate.Contains(x,y)) {
+        begin(true, true);
+        return;
+      }
       if (reference.Contains(x,y)) {
         settings.mode = Mode(std::min(options-1, int((x-reference.L)*options/reference.W())));
       }
@@ -197,12 +225,7 @@ protected:
       if (settings.mode != Mode::Host && tempo.Contains(x,y)) adjust(tempo, x, settings.bpm, shift ? 10 : 1, 40, 240);
       if (gate.Contains(x,y)) adjust(gate, x, settings.gateDb, 3, -60, -6);
       if (grid.Contains(x,y)) settings.division = settings.division == 4 ? 1 : settings.division * 2;
-      if (before != settings) {
-        calibrating = false;
-        count = 0;
-        referenced = overflow = false;
-        dirty = true;
-      }
+      if (before != settings) resetResults();
     }
     if (demo && mode.Contains(x, y)) {
       smooth = !smooth;

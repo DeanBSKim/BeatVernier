@@ -60,6 +60,33 @@ struct TestView : bvui::PixelView {
     draw();
     click(560,238,false,false);
     CHECK(!calibrating && !running);
+    // Independent gate and delay values survive a profile switch.
+    click(510,288,false,false);
+    CHECK(settings.mic && settings.gateDb == -30 && settings.offset == 0);
+    click(472,330,false,false);
+    click(603,288,false,false);
+    CHECK(running && measuringNoise && calibrating);
+    click(554,288,false,false);
+    CHECK(settings.mic);
+    click(560,238,false,false);
+    CHECK(!running && settings.gateDb == -30);
+    for (float v : {0.f, .4f, .023f}) {
+      click(603,288,false,false);
+      std::array<float,480> samples;
+      samples.fill(v);
+      float* in[]{samples.data()};
+      for (int i=0; i<300; ++i) input.process(48000,in,1,480);
+      CHECK(changed() && !running && count == 0);
+      CHECK(settings.gateDb == (v == .023f ? -23 : -30));
+      CHECK(settings.offset == 10);
+      draw();
+    }
+    click(554,288,false,false);
+    CHECK(!settings.mic && settings.gateDb == -36 && settings.offset == 1);
+    click(603,288,false,false);
+    CHECK(!running);
+    click(510,288,false,false);
+    CHECK(settings.mic && settings.gateDb == -23 && settings.offset == 10);
     canvas.pixels.fill(Black);
     canvas.fill(-2,-3,3,4,White);
     canvas.fill(width-1,height-1,7,7,White);

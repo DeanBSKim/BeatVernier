@@ -38,7 +38,7 @@ class PixelView : public Editor {
       c.fill(13+i*5,20-bars[i],3,2*bars[i]+1,i < 3 ? Mint : Cyan);
     c.text(52,14,"BEAT",White,2,1);
     c.text(100,14,"VERNIER",Mint,2,1);
-    c.text(197,16,"V0.3",Muted);
+    c.text(197,16,"V0.4",Muted);
     const unsigned active = demo ? unsigned(lastStep/2 % 4)+1 :
       running && !calibrating && (!noStream || settings.mode == Mode::Internal) ? beat : 0;
     for (unsigned i=1; i<=4; ++i) {
@@ -46,8 +46,9 @@ class PixelView : public Editor {
       c.box(x,15,17,12,Black,i == active ? Mint : Line);
       c.fill(x+2,17,13,1,i == active ? White : Border);
     }
-    const char* state = demo ? "SIMULATED" : calibrating ? "DELAY CHECK" :
-        settings.mode == Mode::First ? "FIRST HIT" : settings.mode == Mode::Host ? "DAW SYNC" : "VISUAL CLOCK";
+    const char* state = demo ? "SIMULATED" : calibrating ? (measuringNoise ? "NOISE CHECK" : "DELAY CHECK") :
+        settings.mode == Mode::First ? "FIRST HIT" : settings.mode == Mode::Host ? "DAW SYNC" :
+        audibleClick && !noStream ? "CLICK ON" : "VISUAL CLOCK";
     c.center(420,21,state,demo ? Amber : Cyan);
     key({source.L,source.T,source.MW(),source.B},"LIVE",!demo);
     key({source.MW(),source.T,source.R,source.B},"DEMO",demo);
@@ -111,6 +112,7 @@ class PixelView : public Editor {
         for (unsigned i=0; i<5; ++i) c.fill(250+i*30,128,21,8,i<display.phase ? Mint : Line);
       } else {
         const char* hint = running ? "AWAITING INPUT" : "PRESS START TO BEGIN";
+        if (calibrating && measuringNoise && display.state == State::Unstable) hint = "GATE UNCHANGED / PRESS AUTO";
         if (noStream) hint = settings.mode == Mode::Internal ? "CLOCK ONLY / NO INPUT" : "NO INPUT STREAM";
         c.center(320,132,hint,Muted);
       }
@@ -164,7 +166,10 @@ class PixelView : public Editor {
     key(grid,buf);
     std::snprintf(buf,sizeof buf,"%d DB",settings.gateDb);
     stepper(gate,buf,true);
-    c.center(measure.MW(),288,running ? "STOP TO EDIT" : "BPM/GRID/GATE",Muted);
+    key(mic,"MIC",settings.mic);
+    key(direct,"DI",!settings.mic);
+    if (settings.mic) key(autoGate,"AUTO",calibrating && measuringNoise && running);
+    else c.center(autoGate.MW(),288,"AUTO",Border);
     constexpr const char* labels[]{"FIRST HIT","INTERNAL","DAW"};
     for (int i=0; i<options; ++i) {
       const auto& r = reference;
@@ -174,11 +179,12 @@ class PixelView : public Editor {
     else {
       std::snprintf(buf,sizeof buf,"%+.1f MS",settings.offset/10.);
       stepper(delay,buf,true);
-      key(measure,calibrating && running ? "MEASURING..." : "MEASURE DELAY");
+      key(measure,calibrating && !measuringNoise && running ? "MEASURING..." : "MEASURE DELAY");
     }
   }
 
 protected:
+  bool audibleClick = false;
   Canvas canvas;
   PixelView(bv::Input& stream, bv::Settings& config) : Editor(stream,config) {}
   void draw() {

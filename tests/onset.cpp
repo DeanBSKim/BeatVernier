@@ -83,6 +83,53 @@ void checkNoise() {
   }
 }
 
+void harmonics() {
+  // Reproduce the 28 detections on a single two-second low E. Also cover
+  // decaying notes, a lower B and a brighter tail near the noise gate.
+  for (int hz : {44100,48000,96000}) {
+    for (double f : {30.87,41.2,82.0}) {
+      for (int decay : {0,2}) {
+        std::vector<float> data(hz * 2);
+        const int harmonics = f == 82 ? 10 : 5;
+        float peak = 0;
+        for (int i=0; i<int(data.size()); ++i) {
+          for (int n=1; n<=harmonics; ++n)
+            data[i] += float(std::cos(2*std::numbers::pi*f*n*i/hz)/n);
+          data[i] *= float(std::exp(-decay * double(i)/hz));
+          peak = std::max(peak,std::abs(data[i]));
+        }
+        for (auto& x : data) x *= .4f/peak;
+        for (int gate : {-36,-30,-24}) {
+          bv::Analyzer a;
+          a.reset(hz,{100,1,gate,bv::Mode::Internal});
+          int hits = 0;
+          for (int i=0; i<int(data.size()); i+=127) {
+            float* in[]{data.data()+i};
+            a.process(in,1,std::min(127,int(data.size())-i),[&](bv::Hit h) {
+              CHECK(h.sample == 0);
+              ++hits;
+            });
+          }
+          CHECK(hits == 1);
+        }
+      }
+    }
+  }
+  // A new transient on the sustained note must still count immediately.
+  std::vector<float> data(48000);
+  for (int i=0; i<48000; ++i) {
+    for (int n=1; n<=5; ++n)
+      data[i] += float(.10*std::cos(2*std::numbers::pi*41.2*n*i/48000)/n);
+    if (i%3000 == 0) data[i] += .14f;
+  }
+  bv::Analyzer a;
+  a.reset(48000,{240,4,-36,bv::Mode::Internal});
+  float* in[]{data.data()};
+  int hits = 0;
+  a.process(in,1,48000,[&](bv::Hit h){ CHECK(h.sample == 3000*hits); ++hits; });
+  CHECK(hits == 16);
+}
+
 void boundary() {
   // At 240 BPM, the refractory period ends at frame 1800. A prior
   // spurious edge must neither produce a hit nor move that boundary.
@@ -107,4 +154,5 @@ int main() {
   sweep(Probe::Tail,"tail only");
   checkNoise();
   boundary();
+  harmonics();
 }

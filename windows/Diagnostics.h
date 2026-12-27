@@ -20,7 +20,7 @@ class Diagnostics {
   }
 
 public:
-  std::wstring folder;
+  std::wstring folder, audioPath;
   bool failed = false;
 
   bool open() {
@@ -29,6 +29,7 @@ public:
                                 nullptr,SHGFP_TYPE_CURRENT,base))) return false;
     folder = std::wstring(base) + L"\\BeatVernier";
     if (!directory(folder)) return false;
+    audioPath=folder+L"\\audio.ini";
     folder += L"\\Logs";
     if (!directory(folder)) return false;
     SYSTEMTIME t;
@@ -48,7 +49,7 @@ public:
     OSVERSIONINFOW os{};
     os.dwOSVersionInfoSize = sizeof(os);
     if (version) version(&os);
-    event("startup BeatVernier=%s arch=x64 os=%lu.%lu.%lu audio=WASAPI_shared raw_audio_saved=no",
+    event("startup BeatVernier=%s arch=x64 os=%lu.%lu.%lu audio=WASAPI_or_ASIO raw_audio_saved=no",
           BV_VERSION,os.dwMajorVersion,os.dwMinorVersion,os.dwBuildNumber);
     return !failed;
   }
@@ -108,6 +109,35 @@ inline bool selfTest(Diagnostics& log, bool checkOnly) {
     });
     ok &= hits==3 && maxError<=1000./hz && !input.lost(take);
     log.event("selftest rate=%d frames=127 expected=3 detected=%d max_error_ms=%.4f",hz,hits,maxError);
+  }
+  if (checkOnly) {
+    bv::Input input;
+    bv::Settings config;
+    config.selectMic(true);
+    const auto measure = input.start(config,true);
+    float block[480]{};
+    float* in[]{block};
+    std::fill_n(block,480,.023f);
+    for (int i=0; i<300; ++i) input.process(48000,in,1,480);
+    const auto noise = input.display(measure);
+    ok &= noise.state==bv::State::Measured && noise.value==32;
+    input.drain(measure,[&](bv::Hit) { ok=false; });
+    log.event("selftest noise_dbfs=%d expected=-32",-noise.value);
+
+    config.selectMic(false);
+    const auto tone = input.start(config);
+    for (int i=0; i<96000; i+=480) {
+      for (int j=0; j<480; ++j) {
+        block[j]=0;
+        for (int n=1; n<=5; ++n)
+          block[j]+=float(.175*std::cos(2*std::numbers::pi*41.2*n*(i+j)/48000)/n);
+      }
+      input.process(48000,in,1,480);
+    }
+    int hits=0;
+    input.drain(tone,[&](bv::Hit h) { ++hits; ok &= h.reference && h.sample==0; });
+    ok &= hits==1 && !input.lost(tone);
+    log.event("selftest sustained_hz=41.2 harmonics=5 expected=1 detected=%d",hits);
   }
   log.event("SELFTEST %s",ok?"PASS":"FAIL");
   return ok && !log.failed;

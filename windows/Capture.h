@@ -1,7 +1,9 @@
 #pragma once
-#include "Timing.h"
+#include "Playback.h"
+#include "Asio.h"
 #include <windows.h>
 #include <audioclient.h>
+#include <avrt.h>
 #include <mmdeviceapi.h>
 #include <ks.h>
 #include <ksmedia.h>
@@ -20,14 +22,14 @@ struct Endpoint {
   std::wstring id, label;
 };
 
-inline HRESULT devices(std::vector<Endpoint>& list) {
+inline HRESULT devices(std::vector<Endpoint>& list, EDataFlow flow) {
   list.clear();
   ComPtr<IMMDeviceEnumerator> enumerator;
   HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                 IID_PPV_ARGS(enumerator.GetAddressOf()));
   if (FAILED(hr)) return hr;
   ComPtr<IMMDeviceCollection> collection;
-  hr = enumerator->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &collection);
+  hr = enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &collection);
   if (FAILED(hr)) return hr;
   UINT count = 0;
   if (FAILED(hr = collection->GetCount(&count))) return hr;
@@ -37,7 +39,7 @@ inline HRESULT devices(std::vector<Endpoint>& list) {
     ComPtr<IPropertyStore> props;
     wchar_t* id = nullptr;
     if (FAILED(collection->Item(i, &device)) || FAILED(device->GetId(&id))) continue;
-    Endpoint entry{id,L"Input " + std::to_wstring(i+1)};
+    Endpoint entry{id,(flow==eCapture ? L"Input " : L"Output ") + std::to_wstring(i+1)};
     CoTaskMemFree(id);
     PROPVARIANT v{};
     if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, &props)) &&
@@ -52,6 +54,8 @@ inline HRESULT devices(std::vector<Endpoint>& list) {
 struct Format {
   unsigned hz = 0, channels = 0, bits = 0, buffer = 0;
   bool floating = false;
+  unsigned periodFrames = 0, target = 0;
+  HRESULT shortPeriod = S_FALSE;
   REFERENCE_TIME period = 0, latency = 0;
 
   bool read(const WAVEFORMATEX* f) {
@@ -69,6 +73,14 @@ struct Format {
     return (floating && bits == 32) || (pcm && (bits == 16 || bits == 24 || bits == 32));
   }
 
+  void encode(BYTE* data, float sample) const {
+    if (floating) std::memcpy(data,&sample,4);
+    else {
+      const auto v = std::int32_t(sample * 2147483648.f); // Mixer limits peaks to 0.98.
+      std::memcpy(data,reinterpret_cast<const BYTE*>(&v)+4-bits/8,bits/8);
+    }
+  }
+
   float decode(const BYTE* data) const {
     if (floating) {
       float v;
@@ -82,12 +94,120 @@ struct Format {
   }
 };
 
+// Ask for a short shared engine period without taking exclusive control.
+// Some drivers expose IAudioClient3 but reject a period change while another
+// application is using the device. In that case retry on a fresh client.
+inline HRESULT initialize(IMMDevice* device, ComPtr<IAudioClient>& audio,
+                          Format& format, bool lowLatency) {
+  constexpr DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+  for (int attempt=0; attempt<2; ++attempt) {
+    audio.Reset();
+    HRESULT hr = device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,
+                                  reinterpret_cast<void**>(audio.GetAddressOf()));
+    if (FAILED(hr)) return hr;
+    WAVEFORMATEX* f = nullptr;
+    if (FAILED(hr = audio->GetMixFormat(&f))) return hr;
+    std::unique_ptr<WAVEFORMATEX,decltype(&CoTaskMemFree)> mix(f,&CoTaskMemFree);
+    if (!format.read(f)) return AUDCLNT_E_UNSUPPORTED_FORMAT;
+    ComPtr<IAudioClient3> client;
+    if (lowLatency && attempt==0) {
+      format.shortPeriod = audio.As(&client);
+      if (SUCCEEDED(format.shortPeriod)) {
+        UINT32 normal=0, step=0, minimum=0, maximum=0;
+        format.shortPeriod = client->GetSharedModeEnginePeriod(f,&normal,&step,&minimum,&maximum);
+        if (SUCCEEDED(format.shortPeriod)) {
+          const unsigned requested = bv::shortPeriodFrames(format.hz,normal,step,minimum,maximum);
+          if (requested) {
+            format.shortPeriod = client->InitializeSharedAudioStream(flags,requested,f,nullptr);
+            if (FAILED(format.shortPeriod)) continue;
+            format.periodFrames = requested;
+          } else format.shortPeriod = S_FALSE;
+        }
+      }
+    }
+    if (!format.periodFrames) {
+      hr = audio->Initialize(AUDCLNT_SHAREMODE_SHARED,flags,0,0,f,nullptr);
+      if (FAILED(hr)) return hr;
+    }
+    if (FAILED(hr = audio->GetBufferSize(&format.buffer))) return hr;
+    if (!format.buffer) return E_FAIL;
+    if (!format.periodFrames) {
+      REFERENCE_TIME period = 0;
+      if (FAILED(audio->GetDevicePeriod(&period,nullptr)) || period<=0) period=100000;
+      format.periodFrames = unsigned((period*format.hz+5000000)/10000000);
+    }
+    format.period = (10000000LL*format.periodFrames + format.hz/2)/format.hz;
+    audio->GetStreamLatency(&format.latency);
+    return S_OK;
+  }
+  return E_FAIL;
+}
+
+struct AudioPriority {
+  DWORD task = 0;
+  HANDLE handle = AvSetMmThreadCharacteristicsW(L"Pro Audio",&task);
+  ~AudioPriority() { if (handle) AvRevertMmThreadCharacteristics(handle); }
+};
+
+// WASAPI playback shares the capture worker and its COM apartment.
+class Output {
+  ComPtr<IAudioClient> audio;
+  ComPtr<IAudioRenderClient> render;
+  Format format;
+  bool started = false;
+public:
+  HRESULT open(IMMDeviceEnumerator* devices, const std::wstring& id, HANDLE event,
+               bv::Playback options, const Format& input, bv::Mixer& mixer, Format& info) {
+    ComPtr<IMMDevice> device;
+    HRESULT hr = id.empty() ? devices->GetDefaultAudioEndpoint(eRender,eConsole,&device)
+                            : devices->GetDevice(id.c_str(),&device);
+    if (FAILED(hr)) return hr;
+    const bool fast = options.monitor && options.lowLatency;
+    if (FAILED(hr = initialize(device.Get(),audio,format,fast))) return hr;
+    format.target = fast ? bv::renderTarget(format.buffer,format.periodFrames) : format.buffer;
+    if (FAILED(hr = audio->SetEventHandle(event))) return hr;
+    if (FAILED(hr = audio->GetService(IID_PPV_ARGS(render.GetAddressOf())))) return hr;
+    info = format;
+    mixer.prepare(options,input.hz,format.hz,input.periodFrames,format.periodFrames);
+    return S_OK;
+  }
+
+  HRESULT start(bv::Mixer& mixer) {
+    HRESULT hr = fill(mixer);
+    if (FAILED(hr)) return hr;
+    hr = audio->Start();
+    started = SUCCEEDED(hr);
+    return hr;
+  }
+  ~Output() { if (started) audio->Stop(); }
+
+  HRESULT fill(bv::Mixer& mixer) {
+    UINT32 padding = 0;
+    HRESULT hr = audio->GetCurrentPadding(&padding);
+    if (FAILED(hr) || padding >= format.target) return hr;
+    const UINT32 n = format.target-padding;
+    BYTE* data = nullptr;
+    if (FAILED(hr = render->GetBuffer(n,&data))) return hr;
+    mixer.beginBlock(n,padding);
+    const unsigned bytes = format.bits/8;
+    for (UINT32 i=0; i<n; ++i) {
+      const float sample = mixer.sample();
+      for (unsigned ch=0; ch<format.channels; ++ch) {
+        format.encode(data,ch<2 ? sample : 0.f);
+        data += bytes;
+      }
+    }
+    return render->ReleaseBuffer(n,0);
+  }
+};
+
 // Only the capture thread touches the WASAPI objects. All disk I/O and
 // diagnostics formatting happen on the UI thread after consuming events.
 class Capture {
   HANDLE quit = CreateEventW(nullptr,TRUE,FALSE,nullptr);
   std::thread worker;
-  std::wstring id;
+  std::wstring id, outputId;
+  bv::Playback playback;
   bv::Input& input;
   struct Event {
     HANDLE handle = CreateEventW(nullptr,FALSE,FALSE,nullptr);
@@ -106,11 +226,13 @@ class Capture {
             out[ch][j] = format.decode(data+((i+j)*format.channels+ch)*(format.bits/8));
       }
       input.process(int(format.hz),out,int(count),int(n));
+      if (playback.monitor) mixer.push(out,count,n);
     }
   }
 
   HRESULT stream() {
-    Event ready;
+    Event ready, writable;
+    Output output;
     if (!ready.handle) return HRESULT_FROM_WIN32(GetLastError());
     ComPtr<IMMDeviceEnumerator> enumerator;
     ComPtr<IMMDevice> device;
@@ -123,34 +245,42 @@ class Capture {
     hr = id.empty() ? enumerator->GetDefaultAudioEndpoint(eCapture,eConsole,&device)
                     : enumerator->GetDevice(id.c_str(),&device);
     if (FAILED(hr)) return hr;
-    stage = "activate";
-    hr = device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,
-                          reinterpret_cast<void**>(audio.GetAddressOf()));
-    if (FAILED(hr)) return hr;
-    WAVEFORMATEX* f = nullptr;
-    stage = "format";
-    if (FAILED(hr = audio->GetMixFormat(&f))) return hr;
-    std::unique_ptr<WAVEFORMATEX,decltype(&CoTaskMemFree)> mix(f,&CoTaskMemFree);
-    if (!format.read(f)) return AUDCLNT_E_UNSUPPORTED_FORMAT;
     stage = "initialize";
-    hr = audio->Initialize(AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-                           0,0,f,nullptr);
-    if (FAILED(hr)) return hr;
-    audio->GetBufferSize(&format.buffer);
-    audio->GetDevicePeriod(&format.period,nullptr);
-    audio->GetStreamLatency(&format.latency);
+    if (FAILED(hr = initialize(device.Get(),audio,format,playback.monitor && playback.lowLatency))) return hr;
     if (FAILED(hr = audio->SetEventHandle(ready.handle))) return hr;
     if (FAILED(hr = audio->GetService(IID_PPV_ARGS(capture.GetAddressOf())))) return hr;
+    const bool sound = playback.enabled();
+    if (sound) {
+      stage = "output_open";
+      if (!writable.handle) return E_FAIL;
+      if (playback.monitor == 2 && format.channels < 2) {
+        stage = "input_2_missing";
+        return E_INVALIDARG;
+      }
+      hr = output.open(enumerator.Get(),outputId,writable.handle,playback,format,mixer,outputFormat);
+      if (FAILED(hr)) return hr;
+    }
+    AudioPriority priority;
+    mmcss = priority.handle != nullptr;
     stage = "start";
     if (FAILED(hr = audio->Start())) return hr;
     stage = "capture";
     online.store(true);
-    HANDLE events[]{quit,ready.handle};
+    HANDLE events[]{quit,ready.handle,writable.handle};
+    auto lastCapture = GetTickCount64(), lastOutput = lastCapture;
     for (;;) {
-      DWORD event = WaitForMultipleObjects(2,events,FALSE,2000);
+      DWORD event = WaitForMultipleObjects(sound && packets ? 3 : 2,events,FALSE,2000);
       if (event == WAIT_OBJECT_0) return audio->Stop();
       if (event == WAIT_TIMEOUT) return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
-      if (event != WAIT_OBJECT_0+1) return E_FAIL;
+      const auto now = GetTickCount64();
+      if (now-lastCapture > 2000) return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+      if (sound && now-lastOutput > 2000) {
+        stage = "output_timeout";
+        return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+      }
+      if (event!=WAIT_OBJECT_0+1 && event!=WAIT_OBJECT_0+2) return E_FAIL;
+      // A render notification can race the capture event. Drain packets
+      // already available before deciding that the monitor needs silence.
       while (WaitForSingleObject(quit,0) == WAIT_TIMEOUT) {
         BYTE* data = nullptr;
         UINT32 n = 0;
@@ -168,11 +298,28 @@ class Capture {
         if (!silent && !data) return E_POINTER;
         feed(data,n,silent);
         if (FAILED(hr = capture->ReleaseBuffer(n))) return hr;
+        // The internal grid begins at the first input sample. Device startup
+        // can take hundreds of ms. Start and fill playback once
+        // capture is delivering audio, even when the input is silent.
+        if (sound && !packets) {
+          stage = "output_start";
+          if (FAILED(hr = output.start(mixer))) return hr;
+          stage = "capture";
+          lastOutput = now;
+        }
+        lastCapture = now;
         ++packets;
         frames += n;
         latestFrame.store(frames,std::memory_order_relaxed);
         if (silent) silentFrames += n;
         maxPacket = std::max(maxPacket,n);
+      }
+      if (event == WAIT_OBJECT_0+2) {
+        if (FAILED(hr = output.fill(mixer))) {
+          stage = "output_write";
+          return hr;
+        }
+        lastOutput = now;
       }
     }
   }
@@ -180,7 +327,9 @@ class Capture {
 public:
   // format becomes immutable when online is published. Other fields are
   // consumed after joining the worker or observing finished.
-  Format format;
+  Format format, outputFormat;
+  bool mmcss = false;
+  bv::Mixer mixer; // read only after stop()
   const char* stage = "init";
   std::atomic<unsigned long long> latestFrame{0};
   std::atomic<bool> online{false}, finished{false};
@@ -188,12 +337,24 @@ public:
   unsigned long long packets = 0, frames = 0, silentFrames = 0;
   UINT32 maxPacket = 0;
 
-  explicit Capture(bv::Input& stream) : input(stream) {}
+  bool usingAsio = false;
+  asio::Stream direct;
+  ULONGLONG lastChange=0;
+  unsigned long long lastCursor=0;
+
+  explicit Capture(bv::Input& stream) : input(stream), direct(stream,mixer,latestFrame) {}
   ~Capture() {
     stop();
     if (quit) CloseHandle(quit);
   }
-  void start(const std::wstring& selected) {
+  void start(const std::wstring& selected, const std::wstring& sink, bv::Playback options,
+             HWND owner, const asio::Device* device, unsigned requested) {
+    usingAsio = device!=nullptr;
+    playback = options;
+    outputId = sink;
+    outputFormat = {};
+    mmcss = false;
+    mixer = {};
     id = selected;
     stage = "init";
     format = {};
@@ -201,6 +362,36 @@ public:
     latestFrame = 0;
     packets = frames = silentFrames = maxPacket = 0;
     result = S_OK;
+    if (device) {
+      stage = "asio_connect";
+      direct.clearStatus();
+      asio::Instance instance;
+      result=asio::connect(*device,owner,instance);
+      if (SUCCEEDED(result)) {
+        try { result=direct.open(std::move(instance),options,requested,stage); }
+        catch (const std::bad_alloc&) { result=E_OUTOFMEMORY; }
+      }
+      if (FAILED(result)) {
+        direct.close();
+        finished=true;
+        return;
+      }
+      auto describe=[&](Format& f,unsigned ch,unsigned index,long latency) {
+        f.hz=direct.hz;
+        f.channels=ch;
+        f.floating=direct.codec(index).floating;
+        f.bits=direct.codec(index).bits;
+        f.buffer=f.periodFrames=direct.frames;
+        f.period=10000000LL*f.buffer/f.hz;
+        f.latency=latency<0?-10000:10000000LL*latency/f.hz;
+      };
+      describe(format,direct.ins,0,direct.inputDelay);
+      if (direct.outs) describe(outputFormat,direct.outs,direct.ins,direct.outputDelay);
+      lastChange=GetTickCount64();
+      lastCursor=0;
+      online=true;
+      return;
+    }
     if (!quit || !ResetEvent(quit)) {
       result = E_FAIL;
       finished = true;
@@ -210,7 +401,8 @@ public:
       worker = std::thread([this] {
         result = CoInitializeEx(nullptr,COINIT_MULTITHREADED);
         if (SUCCEEDED(result)) {
-          result = stream();
+          try { result = stream(); }
+          catch (const std::bad_alloc&) { result = E_OUTOFMEMORY; }
           CoUninitialize();
         }
         finished = true;
@@ -220,7 +412,26 @@ public:
       finished = true;
     }
   }
+  void poll() {
+    if (!usingAsio || !online || finished) return;
+    const auto pos=latestFrame.load();
+    if (pos!=lastCursor) {
+      lastCursor=pos;
+      lastChange=GetTickCount64();
+    }
+    if (direct.resetReason() || GetTickCount64()-lastChange>2500) {
+      stage=direct.resetReason()?"asio_changed":"asio_timeout";
+      result=E_ABORT;
+      finished=true;
+    }
+  }
   void stop() {
+    if (usingAsio) {
+      direct.close();
+      frames=latestFrame.load();
+      maxPacket=format.buffer;
+      packets=maxPacket ? frames/maxPacket : 0;
+    }
     if (worker.joinable()) {
       SetEvent(quit);
       worker.join();

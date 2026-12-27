@@ -15,6 +15,15 @@ struct Settings {
   int gateDb = -36;
   Mode mode = Mode::First;
   int offset = 0; // tenths of a millisecond, positive for late input
+  // Editor-only profile memory. The audio thread receives the active pair.
+  bool mic = false;
+  int otherGateDb = -30, otherOffset = 0;
+  void selectMic(bool enabled) {
+    if (mic == enabled) return;
+    std::swap(gateDb, otherGateDb);
+    std::swap(offset, otherOffset);
+    mic = enabled;
+  }
   bool operator==(const Settings&) const = default;
 };
 

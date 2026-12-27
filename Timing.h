@@ -7,6 +7,7 @@
 #include <cstdint>
 
 #include "Onset.h"
+#include "Noise.h"
 #include "Reference.h"
 
 namespace bv {
@@ -114,15 +115,18 @@ class Input {
   Analyzer analyzer;
   Settings settings;
   DelayMeter delay;
+  NoiseMeter noise;
+  bool measuringNoise = false;
   float gate = 0;
 
 public:
-  unsigned start(Settings s) {
+  unsigned start(Settings s, bool measureNoise = false) {
     // Publish the take ID and its settings in one atomic operation.
     if (++serial == 0) ++serial;
     const unsigned take = serial;
     const unsigned config = s.bpm | (s.division << 8) | (-s.gateDb << 11) |
-      (unsigned(s.mode) << 17) | (unsigned(s.offset + 1500) << 19);
+      (unsigned(s.mode) << 17) | (unsigned(s.offset + 1500) << 19) |
+      (unsigned(measureNoise) << 31);
     read.store(write.load());
     level.store(0);
     overflow.store(0);
@@ -134,7 +138,7 @@ public:
   struct Display {
     State state;
     unsigned phase;
-    int value; // tempo in tenths of BPM or measured delay in tenths of ms
+    int value; // tempo in tenths of BPM or delay in tenths of ms, or negated noise dBFS
     bool operator==(const Display&) const = default;
   };
 
@@ -171,10 +175,21 @@ public:
       rate = hz;
       const unsigned config = unsigned(command);
       settings = {int(config & 255), int((config >> 8) & 7), -int((config >> 11) & 63),
-                  Mode((config >> 17) & 3), int(config >> 19) - 1500};
+                  Mode((config >> 17) & 3), int((config >> 19) & 4095) - 1500};
+      measuringNoise = config >> 31;
+      noise = {};
       analyzer.reset(rate, settings);
       delay = {};
       gate = std::pow(10.f, settings.gateDb / 20.f);
+    }
+    if (measuringNoise) {
+      const float peak = noise.process(inputs, channels, frames, rate);
+      const auto state = !noise.done() ? State::Running :
+        noise.usable() ? State::Measured : State::Unstable;
+      status.store((std::uint64_t(take) << 32) | unsigned(state) |
+                   (noise.progress() << 3) | (unsigned(-noise.floorDb) << 8));
+      publishLevel(peak);
+      return;
     }
     if (settings.mode == Mode::Measure) {
       delay.process(inputs, channels, frames, rate, gate);
@@ -196,6 +211,10 @@ public:
     const unsigned bpm = synced ? (state == State::Missing ? 0 : unsigned(std::lround(host.bpm*10))) : settings.bpm*10;
     const unsigned phase = state == State::Running ? analyzer.phase() : 0;
     status.store((std::uint64_t(take) << 32) | unsigned(state) | (phase << 3) | (bpm << 8));
+    publishLevel(value);
+  }
+private:
+  void publishLevel(float value) {
     const unsigned scaled = 1 + static_cast<unsigned>(std::min(1.f, value) * 10000);
     if (scaled > level.load(std::memory_order_relaxed)) level.store(scaled);
   }

@@ -91,6 +91,47 @@ void checkDetector() {
   CHECK(n == 1);
 }
 
+void checkNoiseMeter() {
+  for (int hz : {44100,48000,96000,44101}) {
+    Input input;
+    Settings mic;
+    mic.selectMic(true);
+    // The louder channel sets the gate. A 50 ms click, a non-finite sample
+    // and the partial final block must not bias the result.
+    auto take = input.start(mic,true);
+    std::vector<float> l(hz*3+128,.002f), r(l.size(),.023f);
+    std::fill_n(l.begin(),hz/20,.95f);
+    l[hz] = std::numeric_limits<float>::quiet_NaN();
+    const int last = 3*hz-1;
+    for (int i=0; i<last; i+=127) {
+      float* in[]{l.data()+i,r.data()+i};
+      input.process(hz,in,2,std::min(last-i,127));
+    }
+    CHECK(input.display(take).state == State::Running);
+    float* final[]{l.data()+last,r.data()+last};
+    input.process(hz,final,2,128);
+    const auto result = input.display(take);
+    CHECK(result.state == State::Measured && result.phase == 5 && result.value == 32);
+    input.drain(take,[](Hit) { CHECK(false); });
+    mic.gateDb = NoiseMeter::gateDb(-result.value);
+    CHECK(mic.gateDb == -23);
+    take = input.start(mic);
+    // Ten seconds of the measured noise, then eight isolated peaks.
+    std::vector<float> x(hz*14);
+    unsigned rnd = 4;
+    for (float& v : x) {
+      rnd = 1664525u*rnd + 1013904223u;
+      v = (int(rnd>>16)-32768)*.023f/32768;
+    }
+    for (int j=0; j<8; ++j) x[10*hz+j*hz/2] = .3f;
+    float* in[]{x.data()};
+    input.process(hz,in,1,int(x.size()));
+    int hits = 0;
+    input.drain(take,[&](Hit h){ CHECK(h.sample==10*hz+hits*hz/2); ++hits; });
+    CHECK(hits==8);
+  }
+}
+
 void checkSessions() {
   Input device;
   std::array<float, 4800> data{};
@@ -125,4 +166,5 @@ int main() {
     for (int block : {1, 32, 64, 127, 128, 256, 512, 1024}) checkInput(hz, block);
   checkDetector();
   checkSessions();
+  checkNoiseMeter();
 }

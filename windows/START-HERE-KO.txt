@@ -1,4 +1,4 @@
-BeatVernier 0.3.1  |  Windows 10·11 x64 독립 실행 테스트
+BeatVernier 0.5.1  |  Windows 10·11 x64 독립 실행 테스트
 
 1. 실행
 ZIP을 모두 풀고 BeatVernier.exe를 실행하세요. 별도 설치나 관리자 권한이 필요하지 않습니다.
@@ -9,7 +9,58 @@ ZIP을 모두 풀고 BeatVernier.exe를 실행하세요. 별도 설치나 관리
 F9 또는 Open logs를 눌러 session.log에서 SELFTEST PASS를 확인하세요.
 이는 Windows 드라이버나 실제 베이스 연주 정확도까지 검증했다는 뜻은 아닙니다.
 
-2. 장비 없이 먼저 확인할 내용
+2. 오인페에서 소프트웨어 모니터링하기
+Scarlett Solo 4세대 기준
+- REAPER에서 지연 없이 연주했다면 먼저 Preferences → Audio → Device에서 드라이버와
+  샘플레이트, 실제 블록 크기를 확인합니다. REAPER를 종료하고 같은 값으로 비교하세요.
+  처음이라면 Focusrite Device Settings에서 48 kHz, 64 samples로 시작합니다.
+- 전면 입력에 베이스를 연결해 INST를 켭니다. Direct Monitor와 Windows의 ‘이 장치로 듣기’를
+  끄고 유선 헤드폰을 오인페에 연결합니다. 출력 볼륨을 먼저 낮추세요.
+- Live 정지 중 Monitor Off → Input 1 → ASIO / Focusrite USB ASIO를 선택하세요.
+  DI와 Monitor 1이 함께 켜집니다. 다른 오인페라면 해당 입력 채널과 드라이버를 고릅니다.
+  ASIO 메뉴에서 버퍼를 선택하고 Click Off 상태로 Start를 누르세요.
+- 창 제목의 ASIO, 실제 Hz와 samples, 드라이버 이름을 확인하세요. Driver IN / OUT은
+  드라이버가 보고한 입력 및 출력 지연입니다. 실제 왕복 시간은 루프백으로 측정해야 합니다.
+  WASAPI shared라고 뜨면 Windows 공유 모드입니다. Input·Output에서 오인페를 선택해도
+  ASIO로 전환되지 않습니다. 제조사 드라이버가 없다면 64비트 드라이버를 설치하고
+  Driver → Refresh drivers를 선택한 뒤 목록을 다시 확인하세요.
+- 48 kHz에서 64샘플은 버퍼 하나에 1.33ms입니다. 안정적이면 32, 잡음이나 끊김이 생기면
+  128을 시험합니다. 적용되지 않으면 ASIO control panel 또는 제조사 설정에서 바꾸고
+  앱에서 Driver default를 선택합니다. 일부 드라이버는 자체 설정만 허용합니다.
+- 모니터링을 시작해 오디오를 받으면 드라이버 클래스와 요청 버퍼를 로컬에 저장합니다.
+  다음 실행 때는 Monitor Off → Input 1만 고르면 됩니다. 드라이버를 바꾸거나 다시 검색하면
+  Monitor가 Off로 돌아갑니다. ASIO → Windows shared (WASAPI)를 선택하면 저장값을 지웁니다.
+  설정 파일은 %LOCALAPPDATA%\BeatVernier\audio.ini입니다. 로그와 함께 보낼 필요가 없습니다.
+- 설정 후 Stop → Click → Low → Start로 베이스와 클릭을 함께 확인하세요.
+- DAW에서는 이 앱을 닫고 별도 VST3 시험판을 사용하세요. DAW가 장치와 모니터링을 관리합니다.
+
+Windows shared(WASAPI)에서 베이스와 클릭 듣기
+- 오인페에 헤드폰을 연결하고 처음에는 출력 볼륨을 낮추세요. 스피커나 Loopback 입력은
+  클릭 재검출이나 큰 피드백 소음을 만들 수 있습니다.
+- Live 정지 상태에서 Input은 오인페의 악기 입력, Output은 헤드폰이 연결된 재생 장치를 고릅니다.
+  목록에 없으면 각 메뉴에서 Refresh를 누르고 다시 선택하세요. 기본값은 Windows 기본 장치입니다.
+- dB 오른쪽의 DI를 선택하세요. MIC 모드에서는 입력을 재생하지 않습니다.
+- 아래 두 가지 방법 중 하나를 선택하세요.
+  A. 오인페의 Direct Monitor가 있으면 켜고 앱의 Monitor는 Off로 둡니다. 지연을 줄일 수 있습니다.
+  B. 앱으로 듣는 경우 Direct Monitor를 끄고 Monitor 메뉴에서 베이스가 연결된 Input 1이나
+     Input 2를 고릅니다. 두 채널을 섞으려면 Inputs 1 + 2를 선택합니다.
+  채널 아래에 드라이버 목록이 열리면 WASAPI shared (more delay)를 고릅니다.
+  두 방법을 함께 켜면 소리가 두 번 들릴 수 있습니다. Monitor는 들리는 채널만 바꾸고
+  타점 분석은 계속 장치의 첫 두 입력을 사용합니다.
+- Click 메뉴에서 Low, Medium, High 중 하나를 고르세요. Internal로 자동 전환됩니다.
+  원하는 BPM으로 맞추고 Start를 누르세요. 한 박마다 클릭이 나고 네 박마다 강세가 있습니다.
+  Click Off 상태에서는 베이스만 들을 수 있습니다. First hit을 고르면 클릭이 꺼집니다.
+- Stop을 누르면 앱 소리가 멈춥니다. 장치와 소리 설정은 정지 중 변경합니다.
+  AUTO와 Measure delay, Demo는 앱의 모니터와 클릭을 재생하지 않습니다.
+- 지연이 크면 같은 오인페의 입력과 출력, 유선 헤드폰을 사용하세요. Windows의
+  "이 장치로 듣기"와 DAW 입력 모니터가 함께 켜져 있으면 끄세요.
+  앱 모니터를 쓸 때 Monitor → WASAPI: request shorter period가 기본으로 켜집니다. 이 항목은 처리 주기를
+  조절합니다. 실제로 소리를 들으려면 같은 메뉴에서 Input 1 또는 2도 선택해야 합니다.
+  소리가 끊기면 정지 후 WASAPI: request shorter period 체크를 해제하고 비교하세요.
+  화면의 ms 보정은 타점 계산에만 적용되므로 베이스 소리가 더 빨리 나오지는 않습니다.
+  실제 클릭이 들리는 시점과 측정 기준의 차이는 장치에 따라 다르며 자동 보정하지 않습니다.
+
+3. 장비 없이 먼저 확인할 내용
 - Demo → Run demo로 20초 정도 관찰합니다. Eco refresh를 눌러 Smooth motion으로 바꿉니다.
 - Space로 정지와 재개를 반복하고 메뉴에서 1x와 2x를 확인합니다.
 - 숫자가 겹치거나 화면이 멈추면 앱을 선택한 상태에서 F8 또는 Mark를 누릅니다.
@@ -17,23 +68,33 @@ F9 또는 Open logs를 눌러 session.log에서 SELFTEST PASS를 확인하세요
 - 선택 사항으로 앱 폴더에서 PowerShell을 열고 아래 명령을 실행할 수 있습니다.
   .\BeatVernier.exe --self-test
   창 없이 종료되며 새 로그 폴더에 검사 전용 CSV 9행과 session.log를 남깁니다.
+  이 검사에는 배음이 있는 2초 지속음과 자동 소음 측정 시험도 포함됩니다.
   이 폴더는 offline_check synthetic_csv=yes로 구분됩니다.
 
-3. 노트북 마이크 또는 오인페가 있을 때
+4. 노트북 마이크 또는 오인페가 있을 때
 - Input에서 녹음 장치를 고릅니다. 연결 후 목록에 없으면 Refresh inputs를 누르고 다시 선택합니다.
 - Windows 설정 → 개인정보 및 보안 → 마이크에서 데스크톱 앱의 마이크 사용 허용 상태를 확인합니다.
-- Live → First hit → 120 BPM → Grid 1/4 → -36 dB로 놓고 Start 또는 Space를 누릅니다.
-- 5초간 조용히 기다린 뒤 손뼉이나 짧고 분명한 소리를 약 0.5초 간격으로 8회 냅니다.
+- Live에서 정지 중 dB 오른쪽의 MIC(마이크) 또는 DI(오인페 직접 연결)를 선택합니다.
+  장치는 Input에서 별도로 고릅니다. 두 설정의 감지 기준과 지연 보정은 앱을 닫을 때까지 따로 유지됩니다.
+- MIC는 -30 dB에서 시작합니다. AUTO를 누르고 평소 환경에서 3초간 조용히 기다리세요.
+  MIC GATE APPLIED가 뜨면 새 기준이 적용됩니다. 소음 측정 중에는 타점을 기록하지 않습니다.
+  NO SIGNAL은 입력 음소거 또는 무신호, TOO LOUD는 주변 소리나 게인이 너무 큰 상태입니다.
+  실패하거나 Stop으로 취소하면 이전 설정을 유지합니다. 위치나 장치가 바뀌면 AUTO를 다시 누르세요.
+- DI는 -36 dB에서 시작합니다. AUTO는 꺼져 있으며 + 또는 -로 직접 조절합니다.
+- First hit → 120 BPM → Grid 1/4에서 Start 또는 Space를 누릅니다.
+- 10초간 조용히 기다린 뒤 손뼉이나 짧고 분명한 소리를 약 0.5초 간격으로 8회 냅니다.
   베이스라면 짧게 8번 연주합니다. 가능하면 같은 조건에서 강약을 달리해 한 번 더 해보세요.
 - Stop을 누릅니다. 8타가 모두 한 번씩 인식되면 해당 take에 reference 1행과 scored 7행이 남습니다.
   첫 타는 기준점이므로 delta_ms가 비어 있습니다. 손으로 낸 8타가 모두 0ms일 필요는 없습니다.
 - 입력 미터가 전혀 움직이지 않으면 먼저 장치, 권한, 채널을 확인하세요. 약한 소리를 놓치면
-  -39 dB로 낮추고 주변 잡음이 잡히면 -33 dB로 높여 같은 조건에서 다시 시험하세요.
+  정지 후 -로 3 dB 낮추고 주변 잡음이 잡히면 +로 3 dB 높여 같은 조건에서 다시 시험하세요.
+- 오인페가 준비되면 별도 테이크에서 저음 E를 1번만 치고 2초 이상 울려 보세요.
+  First hit 모드에서 정상이라면 hits.csv에 reference 한 줄만 남습니다.
 - Internal은 시각 박자 표시와 함께 작동합니다. 입력을 열지 못하면 경고 후 Visual only로
   실행될 수 있습니다. 이 경우 채점하지 않습니다. Measure delay는 스테레오 직접/반환
   경로를 따로 구성한 경우에만 사용하세요.
 
-4. 이상이 생기면
+5. 이상이 생기면
 - F8을 즉시 누르고 제목 표시줄에 잠깐 뜨는 번호를 메모합니다. 예를 들어
   “MARK 2 직전, 8번 쳤는데 6개만 표시됨”처럼 적어주세요. F8은 타점을 추가하지 않습니다.
 - Stop → F9 → 앱 종료 순으로 진행합니다. 열린 폴더의 session.log와 hits.csv를 함께 보내주세요.
@@ -43,9 +104,17 @@ F9 또는 Open logs를 눌러 session.log에서 SELFTEST PASS를 확인하세요
 - 로그 폴더조차 없으면 실행 단계, 화면에 나온 오류 문구와 스크린샷을 보내주세요.
   개인정보나 다른 프로그램 내용은 가리고 보내셔도 됩니다.
 
-5. 로그 내용
+6. 로그 내용
 - session.log에는 실행 후 경과 시간, Windows 빌드, 자동 검사, 입력 장치 번호, 적용 설정,
   실제 공유 모드 형식과 버퍼, 초 단위 입력 상태, MARK와 오류 코드가 기록됩니다.
+  profile=mic 또는 di로 입력 설정을 확인하세요. mode=noise는 AUTO 측정용 테이크입니다.
+  noise 행에 측정 결과, 주변 소리 크기(floor_dbfs), 감지 기준(gate_db)이 남습니다.
+  playback 행의 output_index=0은 Windows 기본 출력입니다. monitor_mask는 0(끔), 1, 2, 3(둘 다),
+  click_level은 0(끔), 1(낮음), 2(중간), 3(높음)입니다. playback_end 행의 monitor_starved는
+  모니터 입력 부족 횟수, monitor_dropped는 대기열이 가득 차서 버린 샘플 수입니다.
+  monitor_end의 trimmed_frames는 지연 누적 방지를 위해 건너뛴 모니터 샘플 수입니다.
+  fifo_after_avg_ms와 padding_before_avg_ms는 앱과 출력 버퍼의 대기 상태를 보여 줍니다.
+  이 수치나 hits.csv의 delta_ms만으로 실제 헤드폰 지연을 측정할 수는 없습니다.
   input_index=0은 Windows 기본 장치입니다. 장치 이름은 저장하지 않으므로 기종은 따로 적어주세요.
   peak_meter는 0~15칸의 화면 레벨입니다. latency_ms는 드라이버 보고값으로 오프셋과 다릅니다.
   no_stream=1은 일시적인 입력 중단, overflow=1은 타점 기록 손실을 뜻합니다.
@@ -56,5 +125,13 @@ F9 또는 Open logs를 눌러 session.log에서 SELFTEST PASS를 확인하세요
 - 원음, 장치 고유 ID, 계정 이름을 로그에 쓰지 않습니다. 자동 업로드도 없습니다.
   필요 없는 테스트 폴더는 프로그램 종료 후 직접 지울 수 있습니다.
 
-이 버전은 WASAPI 공유 모드, Windows 녹음 장치의 첫 두 채널까지 지원합니다.
-오디오 출력과 소리 나는 메트로놈은 없습니다. ASIO, Windows용 VST3·CLAP은 이 패키지에 포함되지 않습니다.
+ASIO 진단
+- driver 행의 api=ASIO를 확인하세요. requested_frames=0은 Driver default입니다.
+  asio 행의 actual_frames는 실제 버퍼 크기, preferred_frames는 드라이버의 기본값입니다.
+  input_latency_frames와 output_latency_frames는 드라이버 보고값이고 −1은 정보 없음입니다.
+  extra_queue_frames=0은 앱 안에서 모니터용 대기열을 거치지 않았다는 뜻입니다.
+  asio_end의 overloads는 드라이버가 알린 과부하 횟수입니다. 보고하지 않는 장치도 있습니다.
+  input_index, output_index, monitor_end는 WASAPI를 해석할 때만 사용합니다.
+- 지원 범위는 등록된 64비트 ASIO 드라이버의 첫 두 입력과 첫 두 출력, 리틀 엔디언 PCM과
+  부동소수점입니다. 타점 분석은 첫 두 입력을 사용하며, Monitor 메뉴는 들을 채널을 고릅니다.
+  장치 변경이나 연결 해제 시 정지한 뒤 장치를 확인하고 다시 시작하세요.

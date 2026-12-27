@@ -39,7 +39,7 @@ public:
     text("BeatVernier", 72, 36, 23, ink);
     const bool host = settings.mode == Mode::Host;
     const bool first = settings.mode == Mode::First;
-    const char* label = demo ? "SIMULATED DATA" : calibrating ? "DELAY CHECK" :
+    const char* label = demo ? "SIMULATED DATA" : calibrating ? (measuringNoise ? "NOISE CHECK" : "DELAY CHECK") :
       first ? "FIRST HIT" : host ? "DAW SYNC" : "VISUAL CLOCK";
     text(label, 543, 36, 14, muted, EAlign::Far);
     if (!demo && !calibrating) {
@@ -126,7 +126,13 @@ public:
       field(grid, false);
       std::snprintf(value, sizeof value, "%d dB", settings.gateDb);
       field(gate, true);
-      text(running ? "Stop to edit" : "Tempo, grid & gate", 728, 453, 15, muted, EAlign::Far);
+      g.FillRoundRect(line, {mic.L,mic.T,direct.R,direct.B}, 8);
+      g.FillRoundRect(mint, settings.mic ? mic : direct, 8);
+      text("Mic", mic.MW(), mic.MH(), 16, settings.mic ? bg : ink, EAlign::Center);
+      text("DI", direct.MW(), direct.MH(), 16, settings.mic ? ink : bg, EAlign::Center);
+      if (settings.mic) g.DrawRoundRect(line, autoGate, 8);
+      text(settings.mic ? "Auto" : "Manual", autoGate.MW(), autoGate.MH(), 15,
+           settings.mic && !running ? mint : muted, EAlign::Center);
       const char* names[] = {"First hit", "Internal", "DAW"};
       g.FillRoundRect(line, reference, 8);
       const float w = reference.W()/options;
@@ -142,7 +148,7 @@ public:
         std::snprintf(value, sizeof value, "%+.1f ms", settings.offset / 10.);
         field(delay, true);
         g.DrawRoundRect(line, measure, 8);
-        text(calibrating && running ? "Measuring..." : "Measure delay", measure.MW(), 519,
+        text(calibrating && !measuringNoise && running ? "Measuring..." : "Measure delay", measure.MW(), 519,
              16, running ? muted : mint, EAlign::Center);
       }
     }

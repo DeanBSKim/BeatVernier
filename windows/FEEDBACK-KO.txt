@@ -1,6 +1,13 @@
-BeatVernier 0.3.1  |  테스트 메모
+BeatVernier 0.5.1  |  테스트 메모
 
 사용 장치(없음 / 내장 마이크 / 오인페 제품명 및 입력 채널)
+Output 장치, Monitor 채널, Click 크기, 오인페 Direct Monitor 사용 여부
+드라이버 이름과 버전, ASIO는 창 제목의 실제 Hz와 samples, WASAPI는 request shorter period 설정, 헤드폰 연결 위치(오인페 / PC / 무선)
+REAPER에서 사용한 드라이버와 실제 버퍼, 같은 설정으로 비교했을 때 차이
+32·64·128 samples 중 끊김 없이 쓸 수 있었던 가장 작은 값
+베이스와 클릭이 각각 들리는지, 끊김이나 지연 또는 이중으로 들리는 현상이 있는지
+입력 설정(MIC / DI), AUTO 결과와 적용된 dB
+10초간 조용히 기다리는 동안 잡힌 횟수
 테스트 모드(Demo / First hit / Internal)
 실제로 낸 타점 수와 화면 또는 CSV의 감지 수
 F8 표시 번호와 직전에 한 동작

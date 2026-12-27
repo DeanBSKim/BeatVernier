@@ -1,0 +1,247 @@
+// Win64 single-component effect. The host owns the audio device and clock.
+#include <pluginterfaces/base/ipluginbase.h>
+#include <pluginterfaces/gui/iplugview.h>
+#include <pluginterfaces/vst/ivstaudioprocessor.h>
+#include <pluginterfaces/vst/ivsteditcontroller.h>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <new>
+#include "HostTime.h"
+#include "Timing.h"
+#include "Bitmap.h"
+#include <commctrl.h>
+#include <windowsx.h>
+#include "ui/Editor.h"
+#include "ui/PixelView.h"
+
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+
+namespace {
+constexpr TUID cid=INLINE_UID(0x113D2247,0xFEFC4C5A,0x976F5667,0x4A927EB9);
+bool matches(FIDString a,FIDString b) { return a && std::memcmp(a,b,sizeof(TUID))==0; }
+
+class Analyzer final : public IComponent, public IAudioProcessor, public IEditController,
+                       public IProcessContextRequirements {
+  std::atomic<uint32> refs{1};
+  SpeakerArrangement layout=SpeakerArr::kStereo;
+  int rate=0;
+  template<class Sample>
+  tresult render(Sample** src,Sample** dst,int count,ProcessData& data) {
+    if (!src || !dst) return kInvalidArgument;
+    for (int ch=0;ch<count;++ch) {
+      if (!src[ch] || !dst[ch]) return kInvalidArgument;
+      if (dst[ch]!=src[ch]) std::copy_n(src[ch],data.numSamples,dst[ch]);
+    }
+    input.process(rate,src,count,data.numSamples,bv::readVst(data.processContext));
+    return kResultOk;
+  }
+public:
+  bv::Input input;
+  bv::Settings settings{.mode=bv::Mode::Host};
+  bool attached=false;
+
+  tresult PLUGIN_API queryInterface(const TUID id,void** obj) override {
+    if (matches(id,FUnknown_iid) || matches(id,IPluginBase_iid) || matches(id,IComponent_iid))
+      *obj=static_cast<IComponent*>(this);
+    else if (matches(id,IAudioProcessor_iid)) *obj=static_cast<IAudioProcessor*>(this);
+    else if (matches(id,IEditController_iid)) *obj=static_cast<IEditController*>(this);
+    else if (matches(id,IProcessContextRequirements_iid)) *obj=static_cast<IProcessContextRequirements*>(this);
+    else { *obj=nullptr; return kNoInterface; }
+    addRef();
+    return kResultOk;
+  }
+  uint32 PLUGIN_API addRef() override { return ++refs; }
+  uint32 PLUGIN_API release() override {
+    auto n=--refs;
+    if (!n) delete this;
+    return n;
+  }
+  tresult PLUGIN_API initialize(FUnknown*) override { return kResultOk; }
+  tresult PLUGIN_API terminate() override { input.stop(); return kResultOk; }
+  tresult PLUGIN_API getControllerClassId(TUID) override { return kResultFalse; }
+  tresult PLUGIN_API setIoMode(IoMode) override { return kResultOk; }
+  int32 PLUGIN_API getBusCount(MediaType type,BusDirection) override { return type==kAudio; }
+  tresult PLUGIN_API getBusInfo(MediaType type,BusDirection dir,int32 i,BusInfo& bus) override {
+    if (type!=kAudio || i!=0) return kInvalidArgument;
+    bus={type,dir,layout==SpeakerArr::kMono?1:2,{},kMain,BusInfo::kDefaultActive};
+    const auto* name=dir==kInput?u"Input":u"Output";
+    std::copy_n(name,dir==kInput?6:7,bus.name);
+    return kResultOk;
+  }
+  tresult PLUGIN_API getRoutingInfo(RoutingInfo&,RoutingInfo&) override { return kNotImplemented; }
+  tresult PLUGIN_API activateBus(MediaType type,BusDirection,int32 i,TBool) override {
+    return type==kAudio && i==0?kResultOk:kInvalidArgument;
+  }
+  tresult PLUGIN_API setActive(TBool) override { input.resetAudio(); return kResultOk; }
+  tresult PLUGIN_API setState(IBStream*) override { return kNotImplemented; }
+  tresult PLUGIN_API getState(IBStream*) override { return kNotImplemented; }
+  tresult PLUGIN_API setBusArrangements(SpeakerArrangement* in,int32 ni,SpeakerArrangement* out,int32 no) override {
+    if (ni!=1 || no!=1 || !in || !out || *in!=*out ||
+        (*in!=SpeakerArr::kMono && *in!=SpeakerArr::kStereo)) return kResultFalse;
+    layout=*in;
+    return kResultOk;
+  }
+  tresult PLUGIN_API getBusArrangement(BusDirection,int32 i,SpeakerArrangement& arr) override {
+    if (i!=0) return kInvalidArgument;
+    arr=layout;
+    return kResultOk;
+  }
+  tresult PLUGIN_API canProcessSampleSize(int32 size) override {
+    return size==kSample32 || size==kSample64?kResultOk:kResultFalse;
+  }
+  uint32 PLUGIN_API getLatencySamples() override { return 0; }
+  uint32 PLUGIN_API getTailSamples() override { return 0; }
+  uint32 PLUGIN_API getProcessContextRequirements() override {
+    return kNeedProjectTimeMusic | kNeedTransportState | kNeedTempo;
+  }
+  tresult PLUGIN_API setupProcessing(ProcessSetup& setup) override {
+    if (!(setup.sampleRate>=8000 && setup.sampleRate<=768000)) return kInvalidArgument;
+    rate=int(setup.sampleRate+.5);
+    return canProcessSampleSize(setup.symbolicSampleSize);
+  }
+  tresult PLUGIN_API setProcessing(TBool active) override {
+    if (active) input.resetAudio();
+    return kResultOk;
+  }
+  tresult PLUGIN_API process(ProcessData& data) override {
+    if (!data.numSamples || !data.numInputs || !data.numOutputs) return kResultOk;
+    if (data.numSamples<0 || !data.inputs || !data.outputs) return kInvalidArgument;
+    auto& in=data.inputs[0];
+    auto& out=data.outputs[0];
+    if (in.numChannels!=out.numChannels || in.numChannels<1 || in.numChannels>2) return kInvalidArgument;
+    out.silenceFlags=in.silenceFlags;
+    if (data.symbolicSampleSize==kSample32) return render(in.channelBuffers32,out.channelBuffers32,in.numChannels,data);
+    if (data.symbolicSampleSize==kSample64) return render(in.channelBuffers64,out.channelBuffers64,in.numChannels,data);
+    return kInvalidArgument;
+  }
+
+  // No automatable parameters. Editor settings live for this instance.
+  tresult PLUGIN_API setComponentState(IBStream*) override { return kNotImplemented; }
+  int32 PLUGIN_API getParameterCount() override { return 0; }
+  tresult PLUGIN_API getParameterInfo(int32,ParameterInfo&) override { return kInvalidArgument; }
+  tresult PLUGIN_API getParamStringByValue(ParamID,ParamValue,String128) override { return kInvalidArgument; }
+  tresult PLUGIN_API getParamValueByString(ParamID,TChar*,ParamValue&) override { return kInvalidArgument; }
+  ParamValue PLUGIN_API normalizedParamToPlain(ParamID,ParamValue v) override { return v; }
+  ParamValue PLUGIN_API plainParamToNormalized(ParamID,ParamValue v) override { return v; }
+  ParamValue PLUGIN_API getParamNormalized(ParamID) override { return 0; }
+  tresult PLUGIN_API setParamNormalized(ParamID,ParamValue) override { return kInvalidArgument; }
+  tresult PLUGIN_API setComponentHandler(IComponentHandler*) override { return kResultOk; }
+  IPlugView* PLUGIN_API createView(FIDString name) override;
+};
+
+class View final : public IPlugView, private bvui::PixelView {
+  std::atomic<uint32> refs{1};
+  Analyzer& owner;
+  win::Bitmap bitmap;
+  HWND window=nullptr;
+  static LRESULT CALLBACK dispatch(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR ptr) {
+    auto& self=*reinterpret_cast<View*>(ptr);
+    switch (msg) {
+      case WM_PAINT: self.bitmap.paint(hwnd,self.canvas); return 0;
+      case WM_ERASEBKGND: return 1;
+      case WM_LBUTTONDOWN:
+        self.click(GET_X_LPARAM(l),GET_Y_LPARAM(l),GetKeyState(VK_SHIFT)<0,GetKeyState(VK_CONTROL)<0);
+        [[fallthrough]];
+      case WM_TIMER:
+        if (self.changed()) { self.draw(); InvalidateRect(hwnd,nullptr,FALSE); }
+        return 0;
+      case WM_NCDESTROY:
+        KillTimer(hwnd,1);
+        RemoveWindowSubclass(hwnd,dispatch,id);
+        self.input.stop();
+        self.running=self.calibrating=self.measuringNoise=false;
+        self.owner.attached=false;
+        self.window=nullptr;
+        break;
+    }
+    return DefSubclassProc(hwnd,msg,w,l);
+  }
+public:
+  explicit View(Analyzer& a) : PixelView(a.input,a.settings),owner(a) { owner.addRef(); }
+  ~View() { removed(); owner.release(); }
+  tresult PLUGIN_API queryInterface(const TUID id,void** obj) override {
+    if (!matches(id,FUnknown_iid) && !matches(id,IPlugView_iid)) { *obj=nullptr; return kNoInterface; }
+    *obj=static_cast<IPlugView*>(this);
+    addRef();
+    return kResultOk;
+  }
+  uint32 PLUGIN_API addRef() override { return ++refs; }
+  uint32 PLUGIN_API release() override { auto n=--refs; if (!n) delete this; return n; }
+  tresult PLUGIN_API isPlatformTypeSupported(FIDString type) override {
+    return type && !std::strcmp(type,kPlatformTypeHWND)?kResultOk:kResultFalse;
+  }
+  tresult PLUGIN_API attached(void* parent,FIDString type) override {
+    if (!parent || owner.attached || isPlatformTypeSupported(type)!=kResultOk) return kResultFalse;
+    window=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_NOTIFY,0,0,pixel::width,pixel::height,
+                           static_cast<HWND>(parent),nullptr,GetModuleHandleW(nullptr),nullptr);
+    if (!window) return kResultFalse;
+    if (!SetWindowSubclass(window,dispatch,1,reinterpret_cast<DWORD_PTR>(this))) {
+      DestroyWindow(window);
+      window=nullptr;
+      return kResultFalse;
+    }
+    owner.attached=true;
+    draw();
+    SetTimer(window,1,20,nullptr);
+    ShowWindow(window,SW_SHOWNA);
+    return kResultOk;
+  }
+  tresult PLUGIN_API removed() override { if (window) DestroyWindow(window); return kResultOk; }
+  tresult PLUGIN_API getSize(ViewRect* r) override {
+    if (!r) return kInvalidArgument;
+    *r=ViewRect(0,0,pixel::width,pixel::height);
+    return kResultOk;
+  }
+  tresult PLUGIN_API onSize(ViewRect* r) override {
+    return r && r->getWidth()==pixel::width && r->getHeight()==pixel::height?kResultOk:kResultFalse;
+  }
+  tresult PLUGIN_API onWheel(float) override { return kResultFalse; }
+  tresult PLUGIN_API onKeyDown(char16,int16,int16) override { return kResultFalse; }
+  tresult PLUGIN_API onKeyUp(char16,int16,int16) override { return kResultFalse; }
+  tresult PLUGIN_API onFocus(TBool) override { return kResultOk; }
+  tresult PLUGIN_API setFrame(IPlugFrame*) override { return kResultOk; }
+  tresult PLUGIN_API canResize() override { return kResultFalse; }
+  tresult PLUGIN_API checkSizeConstraint(ViewRect* r) override { return getSize(r); }
+};
+
+IPlugView* Analyzer::createView(FIDString name) {
+  return name && !std::strcmp(name,ViewType::kEditor)?new(std::nothrow) View(*this):nullptr;
+}
+
+class Factory final : public IPluginFactory {
+public:
+  tresult PLUGIN_API queryInterface(const TUID id,void** obj) override {
+    if (!matches(id,FUnknown_iid) && !matches(id,IPluginFactory_iid)) { *obj=nullptr; return kNoInterface; }
+    *obj=static_cast<IPluginFactory*>(this);
+    addRef();
+    return kResultOk;
+  }
+  uint32 PLUGIN_API addRef() override { return 1; }
+  uint32 PLUGIN_API release() override { return 1; }
+  tresult PLUGIN_API getFactoryInfo(PFactoryInfo* info) override {
+    *info=PFactoryInfo("beomsangkim","https://github.com/beomsangkim/BeatVernier","",0);
+    return kResultOk;
+  }
+  int32 PLUGIN_API countClasses() override { return 1; }
+  tresult PLUGIN_API getClassInfo(int32 index,PClassInfo* info) override {
+    if (index!=0) return kInvalidArgument;
+    *info=PClassInfo(cid,PClassInfo::kManyInstances,kVstAudioEffectClass,"BeatVernier");
+    return kResultOk;
+  }
+  tresult PLUGIN_API createInstance(FIDString cls,FIDString id,void** obj) override {
+    *obj=nullptr;
+    if (!matches(cls,cid)) return kNoInterface;
+    auto* effect=new(std::nothrow) Analyzer;
+    if (!effect) return kOutOfMemory;
+    auto result=effect->queryInterface(id,obj);
+    effect->release();
+    return result;
+  }
+};
+Factory factory;
+}
+extern "C" __declspec(dllexport) bool InitDll() { return true; }
+extern "C" __declspec(dllexport) bool ExitDll() { return true; }
+extern "C" __declspec(dllexport) IPluginFactory* PLUGIN_API GetPluginFactory() { return &factory; }

@@ -4,7 +4,7 @@
 
 ## Windows x64 독립 앱
 
-[한국어 테스트 안내](../windows/START-HERE-KO.txt)와 [피드백 양식](../windows/FEEDBACK-KO.txt)을 참고한다. Windows 10·11 x64용 테스트 빌드는 공통 분석 코어와 픽셀 화면을 사용한다. Win32 GDI와 WASAPI 공유 모드로 실행하며 입력은 Live 측정 시에만 연다. 화면 메뉴에서 장치와 1배 또는 2배 크기를 선택한다. 소리 출력, ASIO, Windows 플러그인은 포함하지 않는다.
+[한국어 테스트 안내](../windows/START-HERE-KO.txt)와 [피드백 양식](../windows/FEEDBACK-KO.txt)을 참고한다. Windows 10·11 x64용 테스트 빌드는 공통 분석 코어와 픽셀 화면을 사용한다. Win32 GDI와 ASIO 또는 WASAPI 공유 모드로 실행하며 입력은 Live 측정 시에만 연다. 화면 메뉴에서 장치와 1배 또는 2배 크기를 선택한다. Live에서 선택적으로 DI 모니터링과 클릭음을 재생한다. ASIO는 시스템에 등록된 64비트 드라이버를 사용한다. 드라이버와 ASIO SDK를 배포하지 않는다.
 
 실행 시 자동 검사 후 F8로 이상 시점을 표시하고 F9로 해당 실행의 로그 폴더를 연다. 로그는 `%LOCALAPPDATA%\BeatVernier\Logs` 아래에 생성된다. 원음은 저장하지 않으며 파일은 자동 전송되지 않는다. Linux에서는 이 로그 기능을 사용하지 않는다.
 
@@ -17,7 +17,15 @@ ctest --test-dir build/win -C MinSizeRel --output-on-failure
 .\build\win\out\MinSizeRel\BeatVernier.exe
 ```
 
-Windows x64 테스트 파일은 MinGW-w64 GCC 14의 POSIX 스레드 버전으로 크로스 컴파일했다. Wine 10에서 자동 검사와 가상 입력으로 기동 및 중지, 로그 생성을 확인했다. 네이티브 Windows와 실제 오인페 및 Visual Studio 빌드는 아직 미검증이다.
+### Windows x64 VST3 옵션
+
+위 구성 명령에 `-DBV_WINDOWS_VST3=ON`을 추가하면 독립 앱과 VST3를 함께 빌드한다. 기본값은 OFF다. ON일 때 처음 한 번 Steinberg의 MIT 라이선스 pluginterfaces를 고정된 버전으로 받아 SHA-256을 확인한다. 이미 가지고 있다면 `-DBV_VST3_SDK=경로`로 pluginterfaces의 상위 폴더를 지정한다. 빌드 후 `out`의 실행 파일 옆에 있는 `BeatVernier.vst3` 폴더 전체와 `pluginterfaces/LICENSE.txt`를 배포한다. [설치 안내](../windows/VST3-KO.txt)
+
+자동 테스트는 독립 앱 자체 검사와 ASIO 모의 시험을 실행한다. VST3를 활성화한 경우 창을 만들 수 있는 세션에서 시험용 호스트로 실제 모듈을 로드한다.
+
+### MinGW-w64 크로스 빌드
+
+Windows x64 테스트 파일은 MinGW-w64 GCC 14의 POSIX 스레드 버전으로 크로스 컴파일했다. Wine 10에서 자동 검사와 가상 입력으로 기동 및 중지, 로그 생성을 확인했다. v0.5.1 실행 파일은 Windows에서 Scarlett Solo 4세대와 함께 시험했다. Visual Studio 빌드는 아직 미검증이다.
 
 ```sh
 cmake -S . -B build/win64 -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_SYSTEM_NAME=Windows \

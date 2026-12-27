@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
-project(BeatVernier VERSION 0.3.1 LANGUAGES C CXX)
+project(BeatVernier VERSION 0.5.1 LANGUAGES C CXX)
 
 if(WIN32)
-  option(BV_WINDOWS_STANDALONE "Build the native Windows WASAPI test application" ON)
+  option(BV_WINDOWS_STANDALONE "Build the native Windows WASAPI and ASIO test application" ON)
   if(BV_WINDOWS_STANDALONE)
     include(CTest)
     add_subdirectory(windows)
@@ -39,7 +39,7 @@ endif()
 
 iplug_add_plugin(BeatVernier
   FORMATS APP CLAP VST3
-  SOURCES BeatVernier.cpp BeatVernier.h Timing.h Onset.h Reference.h HostTime.h config.h
+  SOURCES BeatVernier.cpp BeatVernier.h Timing.h Noise.h Onset.h Reference.h HostTime.h config.h
   ${editor}
 )
 foreach(format app clap vst3)
@@ -87,6 +87,9 @@ if(BUILD_TESTING)
     target_compile_definitions(pixel_tests PRIVATE BV_PIXEL)
     add_test(NAME pixels COMMAND pixel_tests)
   endif()
+  add_executable(playback_tests tests/playback.cpp)
+  target_include_directories(playback_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  add_test(NAME playback COMMAND playback_tests)
   add_executable(onset_tests tests/onset.cpp)
   target_include_directories(onset_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME onset COMMAND onset_tests)
