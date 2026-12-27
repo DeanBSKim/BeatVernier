@@ -9,7 +9,7 @@
 #include "ui/PixelView.h"
 
 namespace {
-constexpr wchar_t title[] = L"BeatVernier 0.5.1";
+constexpr wchar_t title[] = L"BeatVernier 0.7.0";
 constexpr DWORD style = WS_OVERLAPPEDWINDOW;
 enum Command { Logs=1, Mark, Refresh, Small, Large, RefreshOutput, LowLatency, Fullscreen,
                Monitor=10, Click=20, Buffer=30, Panel=40, Scan=41, Default=100, OutputDefault=400, Driver=700, Route=1000 };
@@ -23,7 +23,7 @@ class App final : private bvui::PixelView {
   std::vector<win::asio::Device> asio;
   unsigned backend=Driver;
   static constexpr auto& samples=win::AudioChoice::buffers;
-  bool rememberRoute=false;
+  bool rememberRoute=false, lead=false;
   bool lowLatency = true;
   bool fullscreen = false;
   WINDOWPLACEMENT savedPlacement{};
@@ -37,8 +37,46 @@ class App final : private bvui::PixelView {
   bool startedLive = false, formatLogged = false, warned = false;
   int maxMeter = 0, intervalPeak = 0;
   ULONGLONG nextReport = 0;
-  unsigned marks = 0;
+  unsigned marks = 0, loggedTake = 0;
   win::Bitmap image;
+
+  std::wstring profile;
+  void saveProfile() {
+    if (profile.empty()) return;
+    auto put=[&](const wchar_t* key,int value) {
+      WritePrivateProfileStringW(profile.c_str(),key,std::to_wstring(value).c_str(),log.audioPath.c_str());
+    };
+    auto pair=settings;
+    pair.selectMic(false);
+    put(L"Gate",pair.gateDb);
+    put(L"Delay",pair.offset);
+    put(L"MicGate",pair.otherGateDb);
+    put(L"MicDelay",pair.otherOffset);
+    put(L"Channel",settings.analysis);
+    put(L"Auto",settings.autoDelay);
+    put(L"Rhythm",rhythm);
+  }
+
+  void loadProfile() {
+    if (backend!=Driver) {
+      wchar_t id[40]{};
+      StringFromGUID2(asio[backend-Driver-1].cls,id,40);
+      profile=id;
+    } else profile=selected==Default ? L"WASAPI" : endpoints[selected-Default-1].id;
+    auto get=[&](const wchar_t* key,int fallback,int lo,int hi) {
+      int value=int(GetPrivateProfileIntW(profile.c_str(),key,fallback,log.audioPath.c_str()));
+      return value<lo || value>hi ? fallback : value;
+    };
+    settings.selectMic(false);
+    settings.gateDb=get(L"Gate",-36,-60,-6);
+    settings.offset=get(L"Delay",0,-1500,1500);
+    settings.otherGateDb=get(L"MicGate",-30,-60,-6);
+    settings.otherOffset=get(L"MicDelay",0,-1500,1500);
+    settings.selectMic(backend==Driver);
+    settings.analysis=get(L"Channel",0,0,2);
+    settings.autoDelay=backend!=Driver && get(L"Auto",0,0,1);
+    rhythm=bv::restoreRhythm(get(L"Rhythm",0,0,255));
+  }
 
   void syncUiState() {
     isStandalone = true;
@@ -46,9 +84,18 @@ class App final : private bvui::PixelView {
     uiScale = scale;
     monitorMask = monitor;
     usingAsio = (backend != Driver);
+    const bool active=startedLive && usingAsio && capture.usingAsio && capture.online.load();
+    activeFrames=active ? capture.direct.frames : 0;
+    const unsigned frames=active ? activeFrames : samples[bufferChoice];
     char pill[24]{};
     if (usingAsio) {
-      if (samples[bufferChoice]) std::snprintf(pill, sizeof pill, "ASIO %u", samples[bufferChoice]);
+      // The bitmap font cannot render every Unicode driver name. The native
+      // picker always shows the full name, with the selected driver checked.
+      const auto& name=asio[backend-Driver-1].name;
+      if (name.size()<=44 && std::all_of(name.begin(),name.end(),[](wchar_t c){return c>=32 && c<127;}))
+        std::snprintf(driverText,sizeof driverText,"ASIO / %ls",name.c_str());
+      else std::snprintf(driverText,sizeof driverText,"ASIO #%u",backend-Driver);
+      if (frames) std::snprintf(pill, sizeof pill, "ASIO %u", frames);
       else std::snprintf(pill, sizeof pill, "ASIO");
     } else {
       std::snprintf(pill, sizeof pill, "WASAPI");
@@ -67,15 +114,38 @@ class App final : private bvui::PixelView {
   }
 
   void onHit(const bv::Hit& h) override {
-    log.hit(take,++hits,h,capture.format.hz,settings);
+    auto actual=settings;
+    actual.offset=effectiveDelay();
+    log.hit(take,++hits,h,capture.format.hz,actual);
     if (!h.reference) { ++scored; sum += h.deltaMs; }
   }
 
   void onLiveChange(bool audioRestartNeeded) override {
+    if (capture.rhythm.exchange(rhythm)!=rhythm && startedLive)
+      log.event("rhythm take=%u pattern=%u gap=%u beats_mask=%u",take,rhythm&7,(rhythm>>3)&1,rhythm>>4);
+    capture.division=settings.gridCode();
     if (settings.mic) monitor = 0;
     if (settings.mode != bv::Mode::Internal) clickLevel = 0;
     syncUiState();
     if (audioRestartNeeded) restartLiveIfRunning();
+    else if (startedLive && loggedTake!=take) {
+      // Analysis restarted on the existing stream. Delimit CSV takes without
+      // interrupting the monitor or resetting device counters.
+      log.event("end take=%u reason=analysis_update hits=%u scored=%u mean_ms=%.4f",
+                loggedTake,hits,scored,scored?sum/scored:0.);
+      logTakeStart();
+      log.event("continued_stream take=%u frame=%llu api=%s",take,capture.latestFrame.load(),
+                capture.usingAsio?"ASIO":"WASAPI");
+    }
+  }
+
+  bool confirmLoop() override {
+    if (MessageBoxW(window,L"Connect a line output to the selected LINE input.\n"
+        L"Turn off direct monitoring, phantom power and all software monitoring.\n"
+        L"Lower the volume. Send quiet test clicks for up to 4 seconds?",
+        title,MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES) return false;
+    monitor=0;
+    return true;
   }
 
   void onCycleClick() override {
@@ -102,25 +172,24 @@ class App final : private bvui::PixelView {
     restartLiveIfRunning();
   }
 
-  void onCycleDriver() override {
-    if (asio.empty()) {
-      MessageBoxW(window,L"No 64-bit ASIO driver installed.",title,MB_ICONINFORMATION);
-      return;
-    }
-    const bool wasLive = startedLive && !calibrating;
-    if (wasLive) stopCapture("live_update");
-    const unsigned next = (backend == Driver) ? (Driver + 1) : Driver;
-    selectDriver(next, next != Driver ? monitor : 0);
-    if (wasLive) {
-      take = input.start(settings, false);
-      referenced = false;
-      started = bvui::Clock::now();
-      beginCapture();
-    }
+  void onChooseDriver() override {
+    if (demo || calibrating) return;
+    HMENU choices=CreatePopupMenu();
+    if (!choices) return;
+    appendDevices(choices);
+    CheckMenuRadioItem(choices,Driver,Driver+unsigned(asio.size()),backend,MF_BYCOMMAND);
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    const UINT chosen=TrackPopupMenuEx(choices,TPM_RETURNCMD|TPM_NONOTIFY|TPM_LEFTALIGN,
+                                       cursor.x,cursor.y,window,nullptr);
+    DestroyMenu(choices);
+    // Cancel and reselect are no-ops, even during live monitoring.
+    if (chosen && chosen!=backend) command(chosen);
   }
 
   void onSelectBuffer(unsigned idx) override {
-    if (idx >= 5) return;
+    if (idx >= 5 || idx==bufferChoice || calibrating) return;
+    asioDelayTenths=-1;
     bufferChoice = idx;
     syncUiState();
     soundMenu();
@@ -220,19 +289,31 @@ class App final : private bvui::PixelView {
   }
 
   void selectDriver(unsigned cmd,unsigned channel=0) {
+    saveProfile();
     backend=cmd;
     monitor=channel;
     rememberRoute=false;
     asioDelayTenths=-1;
     if (backend!=Driver) settings.selectMic(false);
     else if (!win::AudioChoice{}.save(log.audioPath,asio)) log.event("audio_settings clear_failed");
+    loadProfile();
     buildMonitorMenu();
     syncUiState();
     resetResults();
     soundMenu();
   }
 
+  void appendDevices(HMENU target) const {
+    AppendMenuW(target,MF_STRING,Driver,L"Windows shared (WASAPI)");
+    for (unsigned i=0;i<asio.size();++i) {
+      auto label=driverLabel(i);
+      AppendMenuW(target,MF_STRING,Driver+i+1,label.c_str());
+    }
+    if (asio.empty()) AppendMenuW(target,MF_GRAYED,0,L"No 64-bit ASIO driver installed");
+  }
+
   void scan() {
+    saveProfile();
     while (GetMenuItemCount(drivers)>0) DeleteMenu(drivers,0,MF_BYPOSITION);
     asio=win::asio::devices();
     const auto saved=win::AudioChoice::load(log.audioPath,asio);
@@ -241,15 +322,11 @@ class App final : private bvui::PixelView {
     monitor=0;
     asioDelayTenths=-1;
     if (saved.device) settings.selectMic(false);
+    loadProfile();
     buildMonitorMenu();
     syncUiState();
     log.event("asio_enumerate devices=%u restored_index=%u",unsigned(asio.size()),saved.device);
-    AppendMenuW(drivers,MF_STRING,Driver,L"Windows shared (WASAPI)");
-    for (unsigned i=0;i<asio.size();++i) {
-      auto label=driverLabel(i);
-      AppendMenuW(drivers,MF_STRING,Driver+i+1,label.c_str());
-    }
-    if (asio.empty()) AppendMenuW(drivers,MF_GRAYED,0,L"No 64-bit ASIO driver installed");
+    appendDevices(drivers);
     AppendMenuW(drivers,MF_STRING,Scan,L"Refresh drivers");
     AppendMenuW(drivers,MF_SEPARATOR,0,nullptr);
     AppendMenuW(drivers,MF_STRING,Panel,L"ASIO control panel...");
@@ -287,28 +364,46 @@ class App final : private bvui::PixelView {
     }
   }
 
-  void beginCapture() {
-    hits = scored = 0;
-    sum = 0;
-    maxMeter = intervalPeak = 0;
+  void logTakeStart() {
+    log.event("practice take=%u analysis=%u auto_delay=%d pattern=%u gap=%u beats_mask=%u",
+              take,settings.analysis,int(settings.autoDelay),rhythm&7,(rhythm>>3)&1,rhythm>>4);
+    loggedTake=take;
+    hits=scored=0;
+    sum=0;
+    maxMeter=intervalPeak=0;
+    log.event("start take=%u mode=%s input_index=%u bpm=%d grid=%s gate_db=%d offset_ms=%.1f profile=%s",
+              take,calibrating?(measuringNoise?"noise":"calibration"):settings.mode==bv::Mode::First?"first":"internal",
+              selected-Default,settings.bpm,settings.gridName(),settings.gateDb,
+              settings.mode==bv::Mode::First?0.:settings.offset/10.,settings.mic?"mic":"di");
+  }
+
+  void beginCapture(bool fresh=false) {
+    lead=!calibrating && (fresh || countdown>0);
+    countdown=lead?4:0;
+    audioBeat=subBeat=beat=0;
+    useAudioClock=!calibrating;
+    logTakeStart();
+    log.event("count_in take=%u beats=%d",take,lead?4:0);
     nextReport = GetTickCount64()+1000;
     startedLive = true;
     rememberRoute=backend!=Driver && monitor && !calibrating;
     formatLogged = false;
-    log.event("start take=%u mode=%s input_index=%u bpm=%d grid=1/%d gate_db=%d offset_ms=%.1f profile=%s",
-              take,calibrating?(measuringNoise?"noise":"calibration"):settings.mode==bv::Mode::First?"first":"internal",
-              selected-Default,settings.bpm,4*settings.division,settings.gateDb,
-              settings.mode==bv::Mode::First?0.:settings.offset/10.,settings.mic?"mic":"di");
     soundMenu();
     constexpr float gains[]{0.f,.04f,.10f,.20f};
-    const bv::Playback sound = calibrating ? bv::Playback{} :
-      bv::Playback{settings.mic ? 0u : monitor,gains[clickLevel],settings.bpm,lowLatency};
+    bv::Playback sound = calibrating ? bv::Playback{} :
+      bv::Playback{settings.mic ? 0u : monitor,gains[clickLevel],settings.bpm,lowLatency,settings.gridCode(),lead};
+    sound.rhythm=rhythm;
+    if (calibrating && loopback) {
+      sound={0,.04f,120};
+      log.event("loopback take=%u channel=%u",take,settings.analysis);
+    }
     if (backend!=Driver)
       log.event("playback take=%u monitor_mask=%u click_level=%u",take,sound.monitor,calibrating?0u:clickLevel);
     else log.event("playback take=%u output_index=%u monitor_mask=%u click_level=%u low_latency=%d",
               take,output-OutputDefault,sound.monitor,calibrating?0u:clickLevel,int(sound.monitor && sound.lowLatency));
     log.event("driver take=%u api=%s index=%u requested_frames=%u", take,
               backend==Driver?"WASAPI":"ASIO",backend-Driver,backend==Driver?0:samples[bufferChoice]);
+    if (backend!=Driver) asioDelayTenths=-1;
     capture.start(selected==Default ? L"" : endpoints[selected-Default-1].id,
                   output==OutputDefault ? L"" : outputs[output-OutputDefault-1].id,sound,window,
                   backend==Driver?nullptr:&asio[backend-Driver-1],samples[bufferChoice]);
@@ -348,6 +443,7 @@ class App final : private bvui::PixelView {
         log.event("output hz=%u channels=%u buffer_frames=%u period_ms=%.3f latency_ms=%.3f",
                   sink.hz,sink.channels,sink.buffer,sink.period/10000.,sink.latency/10000.);
       updateTitle();
+      syncUiState();
       if (capture.usingAsio) {
         auto& d=capture.direct;
         log.event("asio actual_frames=%u preferred_frames=%ld input_latency_frames=%ld "
@@ -357,6 +453,7 @@ class App final : private bvui::PixelView {
           const double ioMs = 1000.*(double(d.inputDelay)+d.outputDelay)/d.hz;
           log.event("asio driver_reported_io_ms=%.3f", ioMs);
           asioDelayTenths = int(std::lround(ioMs * 10.0));
+          log.event("compensation take=%u effective_ms=%.1f",take,effectiveDelay()/10.);
           dirty = true;
         }
       } else if (sink.hz && monitor)
@@ -405,6 +502,8 @@ class App final : private bvui::PixelView {
               capture.packets,capture.frames,capture.silentFrames,capture.maxPacket,
               capture.stage,DWORD(capture.result));
     startedLive = false;
+    useAudioClock=false;
+    syncUiState();
     if (!fullscreen) updateTitle();
     soundMenu();
   }
@@ -413,12 +512,25 @@ class App final : private bvui::PixelView {
     if (startedLive) {
       capture.poll();
       writeFormat();
+      if (!calibrating && capture.online.load()) {
+        long long pos=capture.latestFrame.load();
+        int hz=capture.format.hz;
+        if (clickLevel && capture.outputFormat.hz) {
+          hz=capture.outputFormat.hz;
+          if (capture.usingAsio) {
+            const auto& d=capture.direct;
+            pos-=d.frames+std::max(0L,d.outputDelay);
+          } else pos=capture.played.load();
+        }
+        showPosition(pos,hz,lead);
+      }
       if (rememberRoute && !capture.finished.load() && capture.latestFrame.load()>0) {
         rememberRoute=false;
         const win::AudioChoice route{backend-Driver,bufferChoice};
         if (!route.save(log.audioPath,asio)) log.event("audio_settings save_failed");
       }
     }
+    if (!running || demo || !startedLive) countdown=0;
     if (changed()) {
       draw();
       InvalidateRect(window,nullptr,FALSE);
@@ -474,7 +586,41 @@ class App final : private bvui::PixelView {
     }
   }
 
+  void finishTempo(bool accept) {
+    const int entered=bpmEntry;
+    bpmEntry=-1;
+    if (accept && entered>=40 && entered<=240 && entered!=settings.bpm) {
+      const auto before=settings;
+      settings.bpm=entered;
+      applyLiveSetting(before);
+    }
+    dirty=true;
+  }
+
+  bool tempoKey(WPARAM key) {
+    if (bpmEntry<0) return false;
+    if (key>=VK_NUMPAD0 && key<=VK_NUMPAD9) key=key-VK_NUMPAD0+'0';
+    if (key>='0' && key<='9') {
+      if (bpmEntry>=100) bpmEntry=0;
+      bpmEntry=bpmEntry*10+int(key-'0');
+    } else if (key==VK_BACK) bpmEntry/=10;
+    else if (key==VK_RETURN || key==VK_ESCAPE) finishTempo(key==VK_RETURN);
+    else return false;
+    dirty=true;
+    tick();
+    return true;
+  }
+
   void press(int x, int y) {
+    if (bpmEntry>=0) finishTempo(true);
+    if (!setupOpen && !reportOpen && !optionsOpen && !calibrating &&
+        bvui::tempo.Contains(x,y) && x>=bvui::tempo.L+bvui::stepWidth &&
+        x<bvui::tempo.R-bvui::stepWidth) {
+      bpmEntry=0;
+      dirty=true;
+      tick();
+      return;
+    }
     const bool inOverlay = setupOpen || optionsOpen || reportOpen;
     const bool stopBtn = running && !demo && !inOverlay && bvui::button.Contains(x,y);
     const bool switchToDemo = running && !demo &&
@@ -486,7 +632,7 @@ class App final : private bvui::PixelView {
     if (settings.mic) monitor = 0;
     if (settings.mode != bv::Mode::Internal) clickLevel = 0;
     syncUiState();
-    if (!wasLive && !demo && running && !startedLive) beginCapture();
+    if (!wasLive && !demo && running && !startedLive) beginCapture(true);
     else soundMenu();
     if (wasDemo!=demo || (demo && moving!=running))
       log.event("view=%s running=%d smooth=%d",demo?"demo":"live",int(running),int(smooth));
@@ -529,7 +675,11 @@ class App final : private bvui::PixelView {
       if (fullscreen) toggleFullscreen();
       resize(cmd==Small?1:2);
     } else if (cmd==Refresh || cmd==RefreshOutput) {
-      if (!startedLive) refresh(cmd==RefreshOutput);
+      if (!startedLive) {
+        saveProfile();
+        refresh(cmd==RefreshOutput);
+        if (cmd==Refresh && backend==Driver) { loadProfile(); monitor=0; syncUiState(); }
+      }
     } else if (cmd==Scan) {
       if (!startedLive) { scan(); resetResults(); soundMenu(); }
     } else if (cmd>=Route && (cmd-Route)/3<asio.size() && !demo && !calibrating && backend==Driver) {
@@ -578,7 +728,9 @@ class App final : private bvui::PixelView {
       CheckMenuRadioItem(sinks,OutputDefault,OutputDefault+UINT(outputs.size()),output,MF_BYCOMMAND);
       log.event("selected output_index=%u",output-OutputDefault);
     } else if (cmd>=Default && cmd-Default<=endpoints.size() && !startedLive) {
+      if (backend==Driver) saveProfile();
       selected = cmd;
+      if (backend==Driver) { loadProfile(); monitor=0; syncUiState(); }
       CheckMenuRadioItem(sources,Default,Default+UINT(endpoints.size()),selected,MF_BYCOMMAND);
       log.event("selected input_index=%u",selected-Default);
     }
@@ -618,6 +770,7 @@ class App final : private bvui::PixelView {
       }
       case WM_COMMAND: app->command(LOWORD(w)); return 0;
       case WM_KEYDOWN:
+        if (app->tempoKey(w)) return 0;
         if (!(l & (1L<<30))) {
           if (w==VK_F8) app->command(Mark);
           else if (w==VK_F9) app->command(Logs);
@@ -633,6 +786,7 @@ class App final : private bvui::PixelView {
         return 0;
       case WM_DESTROY:
         app->stopCapture("close");
+        app->saveProfile();
         app->log.event("shutdown");
         PostQuitMessage(0);
         return 0;

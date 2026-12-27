@@ -6,6 +6,13 @@
 #include <cstdint>
 
 namespace bv {
+// Restore patterns from 0.6 as editable beat selections.
+constexpr unsigned restoreRhythm(unsigned value) {
+  if (value>255) return 0;
+  const unsigned pattern=value&7;
+  if (pattern==4 || pattern==5) return (value&8) | ((pattern==4 ? 10u : 1u)<<4);
+  return value;
+}
 enum class Mode { First, Internal, Host, Measure };
 enum class State { Waiting, Running, Missing, Paused, Stereo, Unstable, Measured };
 
@@ -18,6 +25,25 @@ struct Settings {
   // Editor-only profile memory. The audio thread receives the active pair.
   bool mic = false;
   int otherGateDb = -30, otherOffset = 0;
+  unsigned analysis = 0; // 0 both, 1 or 2 isolates one input
+  bool autoDelay = false;
+  bool swing = false; // fixed 2:1 eighths, two scored slots per quarter
+  static constexpr int swingCode=5;
+  int gridCode() const { return swing ? swingCode : division; }
+  void setGrid(int code) {
+    swing=code==swingCode;
+    division=swing ? 2 : code;
+  }
+  const char* gridName() const {
+    return swing ? "SWING" : division==3 ? "1/8T" : division==4 ? "1/16" : division==2 ? "1/8" : "1/4";
+  }
+  // Swing uses the first and third positions of an eighth-note triplet.
+  static std::int64_t tripletSlot(std::int64_t step) {
+    return (3*step+(step>0 ? 1 : 0))/2;
+  }
+  double beatForStep(std::int64_t step) const {
+    return swing ? tripletSlot(step)/3. : double(step)/division;
+  }
   void selectMic(bool enabled) {
     if (mic == enabled) return;
     std::swap(gateDb, otherGateDb);
@@ -115,13 +141,15 @@ public:
 
   Hit match(std::int64_t sample, int hz, Settings settings) const {
     const double corrected = sample - settings.offset * hz / 10000.;
-    const double index = beatAt(corrected,hz)*settings.division;
+    const double beat=beatAt(corrected,hz);
+    const double whole=std::floor(beat);
+    const double index=settings.swing ? 2*whole+int(beat-whole>=2./3.) : beat*settings.division;
     const auto step = static_cast<std::int64_t>(std::floor(index));
-    const double left = corrected - sampleAt(double(step)/settings.division,hz);
-    const double right = corrected - sampleAt(double(step+1)/settings.division,hz);
+    const double left = corrected - sampleAt(settings.beatForStep(step),hz);
+    const double right = corrected - sampleAt(settings.beatForStep(step+1),hz);
     // Nearest in elapsed time. Preserve round-away-from-zero for exact ties.
     const bool next = std::abs(right) < std::abs(left) ||
-      (std::abs(right) == std::abs(left) && index >= 0);
+      (std::abs(right) == std::abs(left) && beat >= 0);
     return {sample, step + next, (next ? right : left)*1000./hz, false};
   }
 };
@@ -139,16 +167,21 @@ public:
   int progress() const { return count; }
 
   template<class T>
-  void process(T* const* in, int channels, int frames, int hz, float gate) {
+  void process(T* const* in, int channels, int frames, int hz, float gate, bool loop=false) {
     if (state == State::Measured || state == State::Unstable) return;
-    if (channels < 2) {
+    if (!loop && channels < 2) {
       *this = {};
       state = State::Stereo;
       return;
     }
     state = State::Running;
     for (int i = 0; i < frames; ++i, ++cursor) {
-      const bool l = std::abs(in[0][i]) >= gate, r = std::abs(in[1][i]) >= gate;
+      // A duplex stream emits a 120 BPM pulse at frame zero and every
+      // half-second thereafter. Skip the first to let the device settle.
+      if (loop && cursor+1>=4*hz) { state=State::Unstable; return; }
+      const bool l=loop ? cursor>0 && (2*cursor)%hz<=1
+                        : std::abs(in[0][i])>=gate;
+      const bool r=std::abs(in[loop?0:1][i])>=gate;
       if (cursor >= ready && l && !highL) {
         left = cursor;
         ready = cursor + hz / 4;

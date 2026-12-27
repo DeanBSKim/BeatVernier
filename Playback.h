@@ -17,13 +17,26 @@ inline unsigned renderTarget(unsigned capacity, unsigned period) {
   return std::min(capacity,period+(period+1)/2);
 }
 
-// Monitor channel mask (bit 0 = input 1, bit 1 = input 2). The click
-// follows quarter notes, regardless of the scoring subdivision.
+// Monitor channel mask (bit 0 = input 1, bit 1 = input 2). Count-in
+// is always four quarter notes. The practice clicks follow the grid.
 struct Playback {
   unsigned monitor = 0;
   float click = 0;
   int bpm = 120;
   bool lowLatency = true;
+  int division = 1;
+  bool countIn = false;
+  const std::atomic<int>* liveDivision = nullptr;
+  // Bits 0..2: follow, quarter, eighth, sixteenth, legacy 2+4/1, triplets, swing.
+  // Bits 4..7: selected quarters, zero means no override.
+  // Bit 3: mute every fourth practice bar.
+  unsigned rhythm = 0;
+  const std::atomic<unsigned>* liveRhythm = nullptr;
+  int clickDivision(int scoring) const {
+    if (rhythm>>4) return 1;
+    constexpr int codes[]{0,1,2,4,1,1,3,Settings::swingCode};
+    return (rhythm&7) ? codes[rhythm&7] : scoring;
+  }
   bool enabled() const { return monitor || click > 0; }
 };
 
@@ -38,8 +51,18 @@ class Mixer {
   unsigned fraction = 0;
   bool primed = false;
   Grid grid{48000,{}};
+  int clickCode=1;
+  void setClickGrid(int code) {
+    clickCode=code;
+    Settings s{config.bpm};
+    s.setGrid(code);
+    config.division=s.division;
+    grid=Grid(int(outputRate),s);
+  }
   std::int64_t frame = 0, beat = 0, next = 0;
   unsigned tick = 0, age = 0;
+  float tickGain = 1;
+  std::int64_t step = 0;
 
   float monitorSample() {
     if (!config.monitor) return 0;
@@ -78,7 +101,7 @@ public:
     outputRate = outRate;
     read = count = fraction = starved = dropped = tick = age = 0;
     primed = false;
-    frame = beat = next = 0;
+    step = frame = beat = next = 0;
     leadSilence = trimmed = maxQueue = maxPadding = blocks = 0;
     queueSum = paddingSum = 0;
     // Keep up to one period of slack for unsynchronised device clocks.
@@ -86,7 +109,7 @@ public:
     if (!reserve) reserve = inRate/100;
     fifo.resize(config.monitor ? inRate/16 : 0);
     if (config.click <= 0) return;
-    grid = Grid(int(outRate),{config.bpm,1});
+    setClickGrid(config.clickDivision(options.division));
     // Short, decaying metronome pulses. Accent beat one of each group of four.
     for (int accent=0; accent<2; ++accent) {
       auto& sound = ticks[accent];
@@ -118,7 +141,36 @@ public:
   // Account for a complete render request, independent of the sample rate.
   // If capture is late, put silence BEFORE the available audio rather than
   // waiting another whole callback. Never change the metronome clock.
+  // Retain the quarter-note clock across live changes. Only move the next
+  // unsent tick, never rewind or retrigger a click already sent to the device.
+  void updateGrid() {
+    if (config.click<=0 || !config.liveDivision) return;
+    updateGrid(config.liveDivision->load(std::memory_order_relaxed),
+               config.liveRhythm ? config.liveRhythm->load(std::memory_order_relaxed) : config.rhythm);
+  }
+
+  // The host calls prepare once outside process(). Reuse those pulse buffers.
+  void restartClick(int bpm,int division,unsigned rhythm) {
+    config.bpm=bpm;
+    config.rhythm=rhythm;
+    setClickGrid(config.clickDivision(division));
+    frame=beat=step=next=0;
+    tick=age=0;
+  }
+
+  void updateGrid(int division,unsigned rhythm) {
+    config.rhythm=rhythm;
+    const int code=config.clickDivision(division);
+    if (code==clickCode || code<1 || code>Settings::swingCode) return;
+    setClickGrid(code);
+    const int div=config.division;
+    step=frame ? grid.stepAt(frame-1)+1 : 0;
+    if (config.countIn && step<4*div) step=(step+div-1)/div*div;
+    next=grid.position(step);
+  }
+
   void beginBlock(unsigned frames, unsigned padding) {
+    updateGrid();
     if (!config.monitor) return;
     const auto needed = unsigned(std::ceil(double(frames)*inputRate/outputRate));
     if (config.lowLatency && count > needed + reserve) {
@@ -153,11 +205,21 @@ public:
     float out = monitorSample();
     if (config.click > 0) {
       if (frame == next) {
-        tick = beat%4 == 0;
+        const int div=config.division;
+        tick = step%(4*div)==0;
+        tickGain = step%div==0 ? 1.f : .46f;
         age = 0;
-        next = grid.position(++beat);
+        const auto q=step/div-(config.countIn ? 4 : 0);
+        const auto pattern=config.rhythm&7;
+        const unsigned mask=(config.rhythm>>4)&15;
+        if (q>=0 && ((mask && !(mask&(1u<<(q%4)))) || ((config.rhythm&8) && q/4%4==3) ||
+                     (pattern==4 && q%2==0) || (pattern==5 && q%4!=0)))
+          tickGain=0;
+        else ++beat;
+        step += config.countIn && step<4*div ? div : 1;
+        next = grid.position(step);
       }
-      if (age < ticks[tick].size()) out += ticks[tick][age++];
+      if (age < ticks[tick].size()) out += tickGain*ticks[tick][age++];
     }
     ++frame;
     return std::clamp(out,-.98f,.98f);

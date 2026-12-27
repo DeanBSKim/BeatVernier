@@ -12,10 +12,12 @@ void checkGrid() {
   std::int64_t tested = 0;
   for (int hz : {44100, 48000, 96000}) {
     for (int bpm : {40, 73, 119, 120, 137, 199, 240}) {
-      for (int div : {1, 2, 4}) {
+      for (int div : {1, 2, 3, 4}) {
         Grid g(hz, {bpm, div});
         for (int i = 0; i <= 1440 * bpm * div; ++i) {
           auto pos = g.position(i);
+          CHECK(g.stepAt(pos)==i);
+          if (pos) CHECK(g.stepAt(pos-1)==i-1);
           auto error = pos * bpm * div - std::int64_t(i) * hz * 60;
           CHECK(std::abs(error) * 2 <= bpm * div);
           const auto h = g.match(1001, 1001 + pos);
@@ -160,7 +162,120 @@ void checkSessions() {
   CHECK(count == 3 && !device.lost(take));
 }
 
+void checkCountIn() {
+  for (int hz:{44100,48000,96000}) for (int bpm:{90,120,137,240}) {
+    for (auto mode:{Mode::Internal,Mode::First}) {
+      Settings s{bpm,2,-36,mode};
+      Input input;
+      input.preparePractice(true);
+      unsigned take=input.start(s);
+      Grid grid(hz,s);
+      int start=int(grid.position(8));
+      std::vector<float> samples(start+hz/4);
+      samples[100]=.8f;
+      samples[start-3]=.9f;
+      samples[start]=.5f;
+      for (int i=0;i<int(samples.size());i+=127) {
+        float* in[]{samples.data()+i};
+        input.process(hz,in,1,std::min(127,int(samples.size())-i));
+      }
+      int hits=0;
+      input.drain(take,[&](Hit h) {
+        CHECK(h.sample==start && h.step==0 && h.deltaMs==0 && h.reference==(mode==Mode::First));
+        ++hits;
+      });
+      CHECK(hits==1);
+    }
+  }
+}
+
 int main() {
+  for (int rate:{44100,48000,96000}) for (int bpm:{40,120,137,240}) {
+    Settings s{bpm};
+    s.setGrid(Settings::swingCode);
+    Grid grid(rate,s);
+    for (int k=-20;k<=2000;++k) {
+      const auto sample=grid.position(k);
+      CHECK(std::abs(sample-(std::floor(k/2.)+(k%2?2./3:0))*rate*60./bpm)<=.50001);
+      CHECK(grid.match(0,sample).step==k && grid.match(0,sample).deltaMs==0);
+      if (k>0) CHECK(grid.stepAt(sample)==k && grid.stepAt(sample-1)==k-1);
+    }
+  }
+  for (int code:{3,Settings::swingCode}) {
+    Settings s{120,1,-36,Mode::Internal};
+    s.setGrid(code);
+    Input bus;
+    auto take=bus.start(s);
+    std::vector<float> x(24000);
+    x[0]=x[16000]=.8f;
+    if (code==3) x[8000]=.8f;
+    float* ptr[]{x.data()};
+    bus.process(48000,ptr,1,24000);
+    int n=0;
+    bus.drain(take,[&](Hit h){ CHECK(h.deltaMs==0 && h.step==n); ++n; });
+    CHECK(n==s.division);
+  }
+  {
+    Input stream;
+    Settings s{120,1,-36,Mode::Internal};
+    Input::PracticeBlock clock;
+    auto take=stream.start(s);
+    std::vector<float> audio(48000);
+    float* in[]{audio.data()};
+    audio[0]=.5f;
+    stream.process(48000,in,1,48000,{},&clock);
+    CHECK(clock.frame==0 && stream.readLevel()>1);
+    stream.drain(take,[](Hit){CHECK(false);});
+    s.division=4;
+    take=stream.start(s,false,false,true);
+    stream.process(48000,in,1,48000,{},&clock);
+    CHECK(clock.frame==48000 && clock.division==4);
+    stream.drain(take,[](Hit){CHECK(false);});
+    stream.process(48000,in,1,48000,{},&clock);
+    int hits=0;
+    stream.drain(take,[&](Hit h){++hits; CHECK(h.step==0 && h.deltaMs==0);});
+    CHECK(clock.frame==96000 && hits==1);
+    stream.stop();
+    stream.process(48000,in,1,64,{},&clock);
+    CHECK(!clock.bpm);
+  }
+  for (int hz : {44100,48000,96000}) {
+    Input in;
+    Settings s;
+    s.mode=Mode::Measure;
+    s.analysis=2;
+    unsigned take=in.start(s,false,true);
+    std::vector<float> left(hz*4),right(hz*4);
+    for (int j=0;j<6;++j) right[hz*j/2+hz/100]=.03f;
+    float* pair[]{left.data(),right.data()};
+    in.process(hz,pair,2,hz*4);
+    CHECK(in.display(take).state==State::Measured && in.display(take).value==100);
+    take=in.start(s,false,true);
+    std::fill(right.begin(),right.end(),0.f);
+    in.process(hz,pair,2,hz*4);
+    CHECK(in.display(take).state==State::Unstable);
+  }
+  for (unsigned channel=0;channel<=2;++channel) {
+    Input in;
+    Settings s{120,4,-36,Mode::Internal};
+    s.analysis=channel;
+    s.autoDelay=true;
+    in.preparePractice(false);
+    in.reportDelay(80);
+    auto take=in.start(s);
+    float a[2048]{},b[2048]{};
+    float* pair[]{a,b};
+    b[384]=.8f;
+    in.process(48000,pair,2,2048);
+    int hits=0;
+    in.drain(take,[&](Hit h){CHECK(h.deltaMs==0); ++hits;});
+    CHECK(hits==(channel==1 ? 0 : 1));
+    if (channel==2) {
+      in.process(48000,pair,1,2048);
+      CHECK(in.display(take).state==State::Stereo);
+    }
+  }
+  checkCountIn();
   checkGrid();
   for (int hz : {44100, 48000, 96000})
     for (int block : {1, 32, 64, 127, 128, 256, 512, 1024}) checkInput(hz, block);

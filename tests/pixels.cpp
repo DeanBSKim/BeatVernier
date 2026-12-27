@@ -11,6 +11,8 @@
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "%d: %s\n", __LINE__, #cond); std::exit(1); } } while (0)
 
 struct TestView : bvui::PixelView {
+  int driverRequests = 0;
+  void onChooseDriver() override { ++driverRequests; }
   bool liveCalled = false;
   bool lastRestart = false;
   TestView(bv::Input& stream, bv::Settings& config) : PixelView(stream, config) {
@@ -83,6 +85,35 @@ struct TestView : bvui::PixelView {
     // 5. Setup Drawer: tabs, reference modes, live edit while running
     click(bvui::setupBtn.MW(), bvui::setupBtn.MH(), false, false);
     CHECK(setupOpen && setupTab == 0);
+    click(580,325,false,false);
+    CHECK(settings.analysis==2);
+    click(380,325,false,false);
+    CHECK(settings.analysis==0);
+    click(580,85,false,false);
+    click(316,21,false,false);
+    CHECK(rhythm==16);
+    click(316,21,false,false);
+    CHECK(!rhythm);
+    click(342,21,false,false);
+    click(398,21,false,false);
+    click(430,220,false,false);
+    CHECK(rhythm==168 && setupTab==3);
+    click(316,21,true,false);
+    CHECK(rhythm==24);
+    click(316,21,false,false);
+    CHECK(rhythm==8);
+    click(430,170,false,false);
+    CHECK(rhythm==14);
+    click(550,170,false,false);
+    CHECK(rhythm==15);
+    draw();
+    click(270,85,false,false);
+    click(bvui::drvBtn.MW(), bvui::drvBtn.MH(), false, false);
+    CHECK(driverRequests == 1 && usingAsio && bufferChoice == 2);
+    activeFrames = 128;
+    draw();
+    CHECK(bufferChoice == 2); // A driver fallback must not overwrite the request.
+    activeFrames = 0;
     draw();
     click(bvui::tabSync.MW(), bvui::tabSync.MH(), false, false);
     CHECK(setupTab == 1);
@@ -90,15 +121,33 @@ struct TestView : bvui::PixelView {
     // Select Internal mode (middle of 3 plugin options -> x ~ MW)
     click(bvui::reference.MW(), bvui::reference.MH(), false, false);
     CHECK(settings.mode == bv::Mode::Internal);
+    click(420,316,false,false);
+    CHECK(settings.autoDelay && effectiveDelay()==79);
     // Apply ASIO reported delay (+7.9 ms)
     click(bvui::asioDelayBtn.MW(), bvui::asioDelayBtn.MH(), false, false);
-    CHECK(settings.offset == 79);
+    CHECK(!settings.autoDelay && settings.offset == 79);
     // Fine-adjust offset (+0.1 ms with Ctrl)
     click(bvui::delay.R - 10, bvui::delay.MH(), false, true);
     CHECK(settings.offset == 80);
     click(bvui::drawerClose.MW(), bvui::drawerClose.MH(), false, false);
     CHECK(!setupOpen);
 
+    // Header and count-in must change at the very same sample as each click.
+    settings.bpm=137;
+    for (int code:{1,2,3,4,5}) {
+      settings.setGrid(code);
+      int div=settings.division;
+      bv::Grid g(44100,settings);
+      for (int i=0;i<12*div;++i) {
+        showPosition(g.position(i),44100,true);
+        CHECK(audioBeat==unsigned(i/div%4+1));
+        CHECK(countdown==unsigned(std::max(0,4-i/div)));
+        CHECK(subBeat==unsigned(i<4*div?0:i%div));
+      }
+    }
+    settings.bpm=120;
+    settings.setGrid(1);
+    useAudioClock=false;
     // 6. Start & edit BPM / Grid LIVE while running!
     click(bvui::button.MW(), bvui::button.MH(), false, false);
     CHECK(running);
@@ -107,6 +156,10 @@ struct TestView : bvui::PixelView {
     CHECK(running && settings.bpm == 130 && liveCalled);
     click(bvui::grid.MW(), bvui::grid.MH(), false, false);
     CHECK(running && settings.division == 2);
+    for (int code:{4,3,5,1,2}) {
+      click(bvui::grid.MW(),bvui::grid.MH(),false,false);
+      CHECK(settings.gridCode()==code);
+    }
     monitorMask = 1;
     liveCalled = false;
     lastRestart = false;

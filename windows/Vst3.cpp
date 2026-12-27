@@ -8,7 +8,7 @@
 #include <cstring>
 #include <new>
 #include "HostTime.h"
-#include "Timing.h"
+#include "Playback.h"
 #include "Bitmap.h"
 #include <commctrl.h>
 #include <windowsx.h>
@@ -19,7 +19,13 @@ using namespace Steinberg;
 using namespace Steinberg::Vst;
 
 namespace {
+#ifdef BV_CLICK_EDITION
+constexpr TUID cid=INLINE_UID(0x09DA8C93,0xEA60424C,0xBA0D33D1,0x9834B905);
+constexpr char effectName[]="BeatVernier Click";
+#else
 constexpr TUID cid=INLINE_UID(0x113D2247,0xFEFC4C5A,0x976F5667,0x4A927EB9);
+constexpr char effectName[]="BeatVernier";
+#endif
 bool matches(FIDString a,FIDString b) { return a && std::memcmp(a,b,sizeof(TUID))==0; }
 
 class Analyzer final : public IComponent, public IAudioProcessor, public IEditController,
@@ -27,17 +33,67 @@ class Analyzer final : public IComponent, public IAudioProcessor, public IEditCo
   std::atomic<uint32> refs{1};
   SpeakerArrangement layout=SpeakerArr::kStereo;
   int rate=0;
+  bool offline=false;
+  bv::Mixer mixer;
+  std::atomic<bool> auxActive{false};
+
   template<class Sample>
   tresult render(Sample** src,Sample** dst,int count,ProcessData& data) {
     if (!src || !dst) return kInvalidArgument;
-    for (int ch=0;ch<count;++ch) {
+    for (int ch=0;ch<count;++ch)
       if (!src[ch] || !dst[ch]) return kInvalidArgument;
-      if (dst[ch]!=src[ch]) std::copy_n(src[ch],data.numSamples,dst[ch]);
+
+    Sample** aux=nullptr;
+    if (data.numOutputs>1) {
+      auto& bus=data.outputs[1];
+      bus.silenceFlags=3;
+      if (bus.numChannels==2) {
+        if constexpr (sizeof(Sample)==4) aux=bus.channelBuffers32;
+        else aux=bus.channelBuffers64;
+        if (aux && (!aux[0] || !aux[1])) aux=nullptr;
+      }
     }
-    input.process(rate,src,count,data.numSamples,bv::readVst(data.processContext));
+    const bool available=aux && auxActive.load(std::memory_order_relaxed);
+    auxReady.store(available,std::memory_order_relaxed);
+    // Analyze the dry bus before modifying any in-place buffer.
+    bv::Input::PracticeBlock block;
+    if (!offline && data.processMode!=kOffline)
+      input.process(rate,src,count,data.numSamples,bv::readVst(data.processContext),&block);
+
+    for (int ch=0;ch<count;++ch)
+      if (dst[ch]!=src[ch]) std::copy_n(src[ch],data.numSamples,dst[ch]);
+    if (aux) for (int ch=0;ch<2;++ch) std::fill_n(aux[ch],data.numSamples,Sample(0));
+    if (!block.bpm) return kResultOk;
+
+    const unsigned controls=clickControls.load(std::memory_order_acquire);
+    const unsigned pattern=(controls>>2)&255;
+    const bool separate=controls&1024;
+    constexpr float gains[]{0,.04f,.10f,.20f};
+    const float gain=separate && !available ? 0 : gains[controls&3];
+    if (!block.frame) mixer.restartClick(block.bpm,block.division,pattern);
+    else mixer.updateGrid(block.division,pattern);
+    bool sounded=false;
+    for (int i=0;i<data.numSamples;++i) {
+      const Sample pulse=Sample(gain*mixer.sample());
+      if (!pulse) continue;
+      sounded=true;
+      if (separate) aux[0][i]=aux[1][i]=pulse;
+      else for (int ch=0;ch<count;++ch) dst[ch][i]+=pulse;
+    }
+    if (sounded) {
+      data.outputs[separate?1:0].silenceFlags=0;
+      // The editor flashes only for samples actually sent to a bus.
+      pulseBus.store(separate ? 2u : 1u,std::memory_order_relaxed);
+    }
+    position.store(block.frame+data.numSamples,std::memory_order_release);
     return kResultOk;
   }
 public:
+  // Bits 0..1 gain, 2..9 rhythm, 10 auxiliary routing. UI writes one snapshot.
+  std::atomic<unsigned> clickControls{0}, pulseBus{0};
+  std::atomic<bool> auxReady{false};
+  std::atomic<int> clockRate{48000};
+  std::atomic<long long> position{0};
   bv::Input input;
   bv::Settings settings{.mode=bv::Mode::Host};
   bool attached=false;
@@ -62,8 +118,15 @@ public:
   tresult PLUGIN_API terminate() override { input.stop(); return kResultOk; }
   tresult PLUGIN_API getControllerClassId(TUID) override { return kResultFalse; }
   tresult PLUGIN_API setIoMode(IoMode) override { return kResultOk; }
-  int32 PLUGIN_API getBusCount(MediaType type,BusDirection) override { return type==kAudio; }
+  int32 PLUGIN_API getBusCount(MediaType type,BusDirection dir) override {
+    return type==kAudio ? (dir==kOutput ? 2 : 1) : 0;
+  }
   tresult PLUGIN_API getBusInfo(MediaType type,BusDirection dir,int32 i,BusInfo& bus) override {
+    if (type==kAudio && dir==kOutput && i==1) {
+      bus={type,dir,2,{},kAux,0};
+      std::copy_n(u"Click",6,bus.name);
+      return kResultOk;
+    }
     if (type!=kAudio || i!=0) return kInvalidArgument;
     bus={type,dir,layout==SpeakerArr::kMono?1:2,{},kMain,BusInfo::kDefaultActive};
     const auto* name=dir==kInput?u"Input":u"Output";
@@ -71,19 +134,26 @@ public:
     return kResultOk;
   }
   tresult PLUGIN_API getRoutingInfo(RoutingInfo&,RoutingInfo&) override { return kNotImplemented; }
-  tresult PLUGIN_API activateBus(MediaType type,BusDirection,int32 i,TBool) override {
+  tresult PLUGIN_API activateBus(MediaType type,BusDirection dir,int32 i,TBool enabled) override {
+    if (type==kAudio && dir==kOutput && i==1) {
+      auxActive=enabled!=0;
+      if (!enabled) auxReady=false;
+      return kResultOk;
+    }
     return type==kAudio && i==0?kResultOk:kInvalidArgument;
   }
   tresult PLUGIN_API setActive(TBool) override { input.resetAudio(); return kResultOk; }
   tresult PLUGIN_API setState(IBStream*) override { return kNotImplemented; }
   tresult PLUGIN_API getState(IBStream*) override { return kNotImplemented; }
   tresult PLUGIN_API setBusArrangements(SpeakerArrangement* in,int32 ni,SpeakerArrangement* out,int32 no) override {
-    if (ni!=1 || no!=1 || !in || !out || *in!=*out ||
+    if (ni!=1 || (no!=1 && no!=2) || !in || !out || *in!=*out ||
+        (no==2 && out[1]!=SpeakerArr::kStereo) ||
         (*in!=SpeakerArr::kMono && *in!=SpeakerArr::kStereo)) return kResultFalse;
     layout=*in;
     return kResultOk;
   }
-  tresult PLUGIN_API getBusArrangement(BusDirection,int32 i,SpeakerArrangement& arr) override {
+  tresult PLUGIN_API getBusArrangement(BusDirection dir,int32 i,SpeakerArrangement& arr) override {
+    if (dir==kOutput && i==1) { arr=SpeakerArr::kStereo; return kResultOk; }
     if (i!=0) return kInvalidArgument;
     arr=layout;
     return kResultOk;
@@ -99,6 +169,11 @@ public:
   tresult PLUGIN_API setupProcessing(ProcessSetup& setup) override {
     if (!(setup.sampleRate>=8000 && setup.sampleRate<=768000)) return kInvalidArgument;
     rate=int(setup.sampleRate+.5);
+    offline=setup.processMode==kOffline;
+    clockRate=rate;
+    position=0;
+    input.resetAudio();
+    mixer.prepare({0,1.f,120,true,1,true},rate,rate);
     return canProcessSampleSize(setup.symbolicSampleSize);
   }
   tresult PLUGIN_API setProcessing(TBool active) override {
@@ -138,6 +213,42 @@ class View final : public IPlugView, private bvui::PixelView {
   IPlugFrame* frame=nullptr;
   HWND window=nullptr;
 
+  ULONGLONG pulseUntil=0;
+
+  void onCycleClick() override {
+    const auto before=settings;
+    clickLevel=(clickLevel+1)%4;
+    if (clickLevel && settings.mode!=bv::Mode::Internal) {
+      settings.mode=bv::Mode::Internal;
+      publishClick();
+      applyLiveSetting(before);
+    }
+    if (clickLevel && !running) begin(false);
+  }
+
+  void publishClick() {
+    const bool practicing=running && !demo && !calibrating && settings.mode==bv::Mode::Internal;
+    owner.clickControls.store(practicing ? clickLevel | (rhythm<<2) | (unsigned(separateClick)<<10) : 0,
+                              std::memory_order_release);
+    if (!practicing) { useAudioClock=false; countdown=0; }
+  }
+
+  void updateClock() {
+    unsigned bus=owner.pulseBus.exchange(0,std::memory_order_relaxed);
+    const auto now=GetTickCount64();
+    if (bus) pulseUntil=now+125;
+    else if (now<pulseUntil) bus=clickPulse;
+    if (!running || !clickLevel || demo || calibrating) bus=0;
+    if (clickPulse!=bus) { clickPulse=bus; dirty=true; }
+    const bool ready=owner.auxReady.load();
+    if (ready!=auxReady) { auxReady=ready; dirty=true; }
+    if (running && !demo && !calibrating && settings.mode==bv::Mode::Internal) {
+      const auto pos=input.display(take).state==bv::State::Waiting ? 0 : owner.position.load();
+      if (noStream) { countdown=0; useAudioClock=false; }
+      else showPosition(pos,owner.clockRate.load(),true);
+    }
+  }
+
   void applyScale(int factor) {
     uiScale = (factor == 2) ? 2 : 1;
     const int w = pixel::width * uiScale;
@@ -162,9 +273,11 @@ class View final : public IPlugView, private bvui::PixelView {
         int cx=0, cy=0;
         if (win::Bitmap::toCanvas(hwnd,GET_X_LPARAM(l),GET_Y_LPARAM(l),cx,cy))
           self.click(float(cx),float(cy),GetKeyState(VK_SHIFT)<0,GetKeyState(VK_CONTROL)<0);
+        self.publishClick();
         [[fallthrough]];
       }
       case WM_TIMER:
+        self.updateClock();
         if (self.changed()) { self.draw(); InvalidateRect(hwnd,nullptr,FALSE); }
         return 0;
       case WM_KEYDOWN:
@@ -173,6 +286,7 @@ class View final : public IPlugView, private bvui::PixelView {
       case WM_NCDESTROY:
         KillTimer(hwnd,1);
         RemoveWindowSubclass(hwnd,dispatch,id);
+        self.owner.clickControls=0;
         self.input.stop();
         self.running=self.calibrating=self.measuringNoise=false;
         self.owner.attached=false;
@@ -185,6 +299,7 @@ public:
   explicit View(Analyzer& a) : PixelView(a.input,a.settings),owner(a) {
     owner.addRef();
     isStandalone = false;
+    pluginClick=true;
     lang = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_KOREAN ? bvui::Lang::Ko : bvui::Lang::En;
   }
   ~View() { removed(); owner.release(); }
@@ -211,6 +326,11 @@ public:
       return kResultFalse;
     }
     owner.attached=true;
+    owner.pulseBus=0;
+    nextMeter={};
+    clickLevel=0;
+    if (!demo) begin(false);
+    publishClick();
     draw();
     SetTimer(window,1,20,nullptr);
     ShowWindow(window,SW_SHOWNA);
@@ -269,7 +389,7 @@ public:
   int32 PLUGIN_API countClasses() override { return 1; }
   tresult PLUGIN_API getClassInfo(int32 index,PClassInfo* info) override {
     if (index!=0) return kInvalidArgument;
-    *info=PClassInfo(cid,PClassInfo::kManyInstances,kVstAudioEffectClass,"BeatVernier");
+    *info=PClassInfo(cid,PClassInfo::kManyInstances,kVstAudioEffectClass,effectName);
     return kResultOk;
   }
   tresult PLUGIN_API createInstance(FIDString cls,FIDString id,void** obj) override {

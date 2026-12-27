@@ -5,6 +5,7 @@
 #include <pluginterfaces/vst/ivstprocesscontext.h>
 #include <windows.h>
 #include <cstdio>
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -56,8 +57,89 @@ template<class T> void run(IComponent* component,IAudioProcessor* p,int channels
   CHECK(p->setProcessing(false)==kResultOk && component->setActive(false)==kResultOk);
 }
 
+// Drive the real embedded editor, then inspect both host buses sample by sample.
+void practice(IComponent* c,IAudioProcessor* p,HWND window) {
+  auto press=[&](int x,int y){ SendMessageW(window,WM_LBUTTONDOWN,0,MAKELPARAM(x,y)); };
+  CHECK(c->getBusCount(kAudio,kOutput)==2);
+  BusInfo info{};
+  CHECK(c->getBusInfo(kAudio,kOutput,1,info)==kResultOk && info.busType==kAux && !info.flags);
+  SpeakerArrangement buses[]{SpeakerArr::kStereo,SpeakerArr::kStereo};
+  CHECK(p->setBusArrangements(buses,1,buses,2)==kResultOk);
+  CHECK(c->activateBus(kAudio,kOutput,1,true)==kResultOk);
+  ProcessSetup setup{kRealtime,kSample64,240,48000};
+  CHECK(p->setupProcessing(setup)==kResultOk);
+  CHECK(c->setActive(true)==kResultOk && p->setProcessing(true)==kResultOk);
+  double main[2][240]{},aux[2][240]{};
+  double *mix[]{main[0],main[1]},*click[]{aux[0],aux[1]};
+  AudioBusBuffers in,out[2];
+  in.channelBuffers64=out[0].channelBuffers64=mix;
+  out[1].channelBuffers64=click;
+  in.numChannels=out[0].numChannels=out[1].numChannels=2;
+  ProcessData d;
+  d.symbolicSampleSize=kSample64;
+  d.inputs=&in; d.outputs=out; d.numInputs=1; d.numOutputs=2; d.numSamples=240;
+  auto process=[&](bool silent=false) {
+    in.silenceFlags=silent ? 3 : 0;
+    for (auto& ch:main) std::fill_n(ch,240,silent ? 0. : .125);
+    CHECK(p->process(d)==kResultOk);
+    for (int i=0;i<240;++i) {
+      CHECK(main[0][i]==main[1][i]);
+      CHECK(aux[0][i]==aux[1][i]);
+    }
+  };
+  process();
+  CHECK(main[0][1]==.125 && !aux[0][1]);
+  press(460,330); // internal, low
+  process(true);
+  CHECK(main[0][1]>0 && main[0][1]<.04 && !out[0].silenceFlags && !aux[0][1]);
+  SendMessageW(window,WM_TIMER,1,0);
+  UpdateWindow(window);
+  HDC dc=GetDC(window);
+  CHECK(GetPixel(dc,180,16)==RGB(0x4a,0xd8,0x9d));
+  ReleaseDC(window,dc);
+  d.processMode=kOffline;
+  process();
+  CHECK(main[0][1]==.125 && !aux[0][1]);
+  d.processMode=kRealtime;
+  press(60,330); // stop
+  press(340,330); press(340,330); // 1/16
+  press(342,21); press(398,21); // select 2 and 4
+  press(550,20); press(580,85); press(420,220); // gap
+  press(530,320); press(610,55); // auxiliary
+  press(60,330);
+  for (int b=0;b<2400;++b) {
+    process();
+    const int q=b/100;
+    const bool tick=q<4 || ((q%2)==1 && (q-4)/4%4!=3);
+    for (double x:main[0]) CHECK(x==.125);
+    bool pulse=false;
+    for (double x:aux[0]) pulse |= x!=0;
+    CHECK(pulse==(tick && b%100<3));
+    CHECK(out[1].silenceFlags==(pulse ? 0 : 3));
+  }
+  press(60,330); press(60,330);
+  d.processMode=kOffline;
+  process();
+  CHECK(main[0][1]==.125 && !aux[0][1] && out[1].silenceFlags==3);
+  d.processMode=kRealtime;
+  CHECK(c->activateBus(kAudio,kOutput,1,false)==kResultOk);
+  d.numOutputs=1;
+  process();
+  CHECK(main[0][1]==.125); // no fallback to the main output
+  press(550,20); press(330,320); press(610,55);
+  press(445,20); // DAW shortcut
+  d.numOutputs=2;
+  process();
+  CHECK(main[0][1]==.125);
+  press(460,330);
+  process();
+  CHECK(main[0][1]>.125);
+  CHECK(p->setProcessing(false)==kResultOk && c->setActive(false)==kResultOk);
+  std::puts("PASS internal click, count-in, 2+4, gap, dry main, aux unavailable, offline mute");
+}
+
 int main(int argc,char** argv) {
-  CHECK(argc==2);
+  CHECK(argc==2 || argc==3);
   HMODULE lib=LoadLibraryA(argv[1]);
   CHECK(lib);
   auto init=reinterpret_cast<bool(*)()>(GetProcAddress(lib,"InitDll"));
@@ -66,7 +148,7 @@ int main(int argc,char** argv) {
   CHECK(init && factory && leave && init());
   auto* f=factory();
   PClassInfo info{};
-  CHECK(f && f->getClassInfo(0,&info)==kResultOk && !std::strcmp(info.name,"BeatVernier"));
+  CHECK(f && f->getClassInfo(0,&info)==kResultOk && !std::strcmp(info.name,argc==3 ? argv[2] : "BeatVernier"));
   IComponent* component=nullptr;
   CHECK(f->createInstance(info.cid,IComponent_iid,(void**)&component)==kResultOk);
   CHECK(component->initialize(nullptr)==kResultOk);
@@ -84,11 +166,47 @@ int main(int argc,char** argv) {
     auto child=GetWindow(parent,GW_CHILD);
     CHECK(child);
     UpdateWindow(child);
-    SendMessageW(child,WM_LBUTTONDOWN,0,MAKELPARAM(68,330));
+    // No Start click. A monitored track must meter even with stopped transport.
+    SpeakerArrangement layout=ch==1 ? SpeakerArr::kMono : SpeakerArr::kStereo;
+    CHECK(p->setBusArrangements(&layout,1,&layout,1)==kResultOk);
+    ProcessSetup setup{kRealtime,kSample32,64,48000};
+    CHECK(p->setupProcessing(setup)==kResultOk);
+    CHECK(component->setActive(true)==kResultOk && p->setProcessing(true)==kResultOk);
+    float samples[2][64]{};
+    samples[ch-1][8]=.5f;
+    float* src[]{samples[0],samples[1]};
+    AudioBusBuffers bus;
+    bus.numChannels=ch;
+    bus.channelBuffers32=src;
+    ProcessData block;
+    block.numInputs=block.numOutputs=1;
+    block.inputs=block.outputs=&bus;
+    block.numSamples=64;
+    block.symbolicSampleSize=kSample32;
+    ProcessContext ctx{};
+    ctx.tempo=120;
+    ctx.state=ProcessContext::kTempoValid | ProcessContext::kProjectTimeMusicValid;
+    block.processContext=ch==1 ? &ctx : nullptr;
+    CHECK(p->process(block)==kResultOk);
+    SendMessageW(child,WM_TIMER,1,0);
+    UpdateWindow(child);
+    HDC dc=GetDC(child);
+    CHECK(GetPixel(dc,441,286)==RGB(0x4a,0xd8,0x9d));
+    CHECK(GetPixel(dc,236,142)==RGB(0x4a,0xd8,0x9d));
+    ReleaseDC(child,dc);
+    if (ch==2) {
+      SendMessageW(child,WM_LBUTTONDOWN,0,MAKELPARAM(320,156));
+      UpdateWindow(child);
+      dc=GetDC(child);
+      CHECK(GetPixel(dc,236,142)!=RGB(0x4a,0xd8,0x9d));
+      ReleaseDC(child,dc);
+    }
+    CHECK(p->setProcessing(false)==kResultOk && component->setActive(false)==kResultOk);
     run<float>(component,p,ch);
     run<double>(component,p,ch);
     SendMessageW(child,WM_TIMER,1,0);
     UpdateWindow(child);
+    if (ch==2) practice(component,p,child);
     CHECK(view->removed()==kResultOk && !IsWindow(child));
   }
   DestroyWindow(parent);

@@ -26,6 +26,8 @@ struct Box {
 constexpr int stepWidth = 28;
 
 // Header (Viewing Area)
+constexpr Box dawShortcut{423,9,473,33};
+constexpr Box firstShortcut{236,140,404,172};
 constexpr Box statusPill{180, 11, 266, 31};
 constexpr Box langBtn{478, 9, 518, 33};
 constexpr Box setupBtn{524, 9, 582, 33};
@@ -44,13 +46,23 @@ constexpr Box optBlind{448, 204, 618, 234};
 constexpr Box optReport{448, 238, 618, 268};
 constexpr Box optDemo{448, 272, 618, 302};
 
-// Collapsible 3-Tab Setup Drawer
+// Collapsible 4-Tab Setup Drawer
 constexpr Box drawerBox{244, 44, 634, 356};
 constexpr Box drawerClose{600, 48, 628, 68};
-constexpr Box tabAudio{245, 72, 374, 98};
-constexpr Box tabSync{374, 72, 503, 98};
-constexpr Box tabView{503, 72, 633, 98};
+constexpr Box tabAudio{245, 72, 342, 98};
+constexpr Box tabSync{342, 72, 439, 98};
+constexpr Box tabView{439, 72, 536, 98};
 
+constexpr Box beatKeys[]{{302,5,330,39},{330,5,358,39},{358,5,386,39},{386,5,414,39}};
+constexpr unsigned patternCodes[]{0,1,2,3,6,7};
+constexpr Box tabRhythm{536,72,633,98};
+constexpr Box analysisBtns[]{{350,312,437,340},{443,312,530,340},{536,312,622,340}};
+constexpr Box autoDelayBtn{256,304,435,332};
+constexpr Box loopBtn{443,304,622,332};
+constexpr Box patterns[]{{256,124,374,152},{380,124,498,152},{504,124,622,152},
+                         {256,158,374,186},{380,158,498,186},{504,158,622,186}};
+constexpr Box routeMain{256,306,435,334}, routeAux{443,306,622,334};
+constexpr Box gapBtn{256,210,622,238};
 // Tab 0: Audio
 constexpr Box inDi{256, 124, 435, 152};
 constexpr Box inMic{443, 124, 622, 152};
@@ -126,10 +138,35 @@ protected:
   bool setupOpen = false, optionsOpen = false, reportOpen = false, blindMode = false;
   int setupTab = 0; // 0=Audio, 1=Sync, 2=View
   bool isStandalone = false;
+  unsigned clickPulse=0;
+  bool pluginClick=false, separateClick=false, auxReady=false;
   bool isFullscreen = false;
   int uiScale = 1;
+  char driverText[56]="ASIO";
+  unsigned activeFrames=0;
+  int bpmEntry=-1;
+  unsigned countdown=0, subBeat=0;
+  // Windows supplies the play head at the speaker side of the output queue.
+  bool useAudioClock=false;
+  unsigned audioBeat=0;
+  void showPosition(long long frame,int rate,bool lead) {
+    const auto step=frame<0 ? -1 : bv::Grid(rate,settings).stepAt(frame);
+    const unsigned quarter=step<0 ? 0 : unsigned(step/settings.division);
+    const unsigned count=lead && quarter<4 ? 4-quarter : 0;
+    const unsigned sub=count || step<0 ? 0 : unsigned(step%settings.division);
+    if (countdown!=count || subBeat!=sub) dirty=true;
+    countdown=count;
+    subBeat=sub;
+    audioBeat=step<0 ? 0 : 1+quarter%4;
+    useAudioClock=step<0 || count || settings.mode==Mode::Internal;
+  }
+  unsigned rhythm=0;
+  int effectiveDelay() const {
+    return settings.autoDelay && settings.mode==Mode::Internal && asioDelayTenths>=0 &&
+           asioDelayTenths<=1500 ? asioDelayTenths : settings.offset;
+  }
   unsigned clickLevel = 0, monitorMask = 0, bufferChoice = 2;
-  bool usingAsio = false;
+  bool usingAsio = false, coreAudio=false;
   int asioDelayTenths = -1;
   char statusText[24] = "READY";
   std::array<std::int64_t, 9> hitStep{};
@@ -149,7 +186,9 @@ protected:
 #endif
   }
 
-  void begin(bool calibration, bool noise = false) {
+  bool loopback=false;
+  void begin(bool calibration, bool noise = false,bool loop=false) {
+    loopback=loop;
     count = meter = 0;
     referenced = noStream = overflow = false;
     running = true;
@@ -165,7 +204,7 @@ protected:
     display = {};
     auto config = settings;
     if (calibrating) config.mode = Mode::Measure;
-    take = input.start(config, noise);
+    take = input.start(config, noise, loop);
     dirty = true;
   }
 
@@ -179,6 +218,16 @@ protected:
       pulse = 1 + (static_cast<unsigned>(seconds * settings.bpm / 15) % 16);
     }
     unsigned current = pulse ? (pulse-1)/4 + 1 : 0;
+#ifdef BV_PIXEL
+    if (useAudioClock && !calibrating) current=audioBeat;
+    else if (!calibrating && pulse) {
+      const unsigned slot=(pulse-1)%4;
+      const unsigned sub=settings.swing ? unsigned(slot>=2) : settings.division==3 ?
+        std::min(2u,slot) : slot*settings.division/4;
+      if (sub!=subBeat) dirty=true;
+      subBeat=sub;
+    }
+#endif
     if (next.state != display.state || next.value != display.value || current != beat ||
         (calibrating && next.phase != display.phase)) dirty = true;
     display = next;
@@ -186,7 +235,7 @@ protected:
     if (calibrating && (display.state == State::Measured || display.state == State::Unstable)) {
       if (display.state == State::Measured) {
         if (measuringNoise) settings.gateDb = bv::NoiseMeter::gateDb(-display.value);
-        else settings.offset = display.value;
+        else { settings.offset = display.value; settings.autoDelay=false; }
       }
       input.stop();
       running = false;
@@ -262,9 +311,10 @@ protected:
   virtual void onHit(const bv::Hit&) {}
 #ifdef BV_PIXEL
   virtual void onLiveChange(bool /*audioRestartNeeded*/) {}
+  virtual bool confirmLoop() { return false; }
   virtual void onCycleClick() {}
   virtual void onSelectMonitor(unsigned) {}
-  virtual void onCycleDriver() {}
+  virtual void onChooseDriver() {}
   virtual void onSelectBuffer(unsigned) {}
   virtual void onToggleFullscreen() {}
   virtual void onSelectScale(int) {}
@@ -323,8 +373,16 @@ protected:
   }
 
   void adjust(const Box& rect, float x, int& v, int step, int lo, int hi) {
-    if (x < rect.L+stepWidth || x > rect.R-stepWidth)
+    if (x < rect.L+stepWidth || x >= rect.R-stepWidth)
       v = std::clamp(v + (x < rect.MW() ? -step : step), lo, hi);
+  }
+
+  long long demoTicks() const {
+#ifdef BV_PIXEL
+    return millis()*settings.bpm*settings.division;
+#else
+    return millis()*240;
+#endif
   }
 
   bool changed()
@@ -348,7 +406,7 @@ protected:
         nextMeter = Clock::now() + std::chrono::milliseconds(80);
       }
     }
-    return dirty || (demo && running && (smooth || millis() / 250 != lastStep));
+    return dirty || (demo && running && (smooth || demoTicks() / 60000 != lastStep));
   }
 
   void resetResults() {
@@ -360,22 +418,29 @@ protected:
   }
 
 #ifdef BV_PIXEL
+  bool waitingForHost() const {
+    return !isStandalone && running && !demo && !calibrating && !blindMode &&
+      settings.mode==Mode::Host && !noStream &&
+      (display.state==State::Missing || display.state==State::Paused);
+  }
+
   void applyLiveSetting(const bv::Settings& before) {
     const bool bpmChanged = before.bpm != settings.bpm;
     const bool modeChanged = before.mode != settings.mode;
-    const bool gridChanged = before.division != settings.division;
+    const bool gridChanged = before.gridCode() != settings.gridCode();
     const bool killMonitor = !before.mic && settings.mic && monitorMask != 0;
     const bool killClick = modeChanged && settings.mode != Mode::Internal && clickLevel > 0;
     if (settings.mic) monitorMask = 0;
     if (settings.mode != Mode::Internal) clickLevel = 0;
-    if (bpmChanged || modeChanged || gridChanged) resetResults();
+    if (bpmChanged || modeChanged || gridChanged || before.analysis!=settings.analysis ||
+        before.offset!=settings.offset || before.autoDelay!=settings.autoDelay) resetResults();
     else dirty = true;
     if (running && !demo && !calibrating) {
-      const bool restartAudio = isStandalone && (killMonitor || killClick || ((bpmChanged || modeChanged) && clickLevel > 0));
+      const bool restartAudio = isStandalone && (killMonitor || killClick || bpmChanged || (modeChanged && clickLevel>0));
       if (restartAudio) {
         onLiveChange(true);
       } else {
-        take = input.start(settings, false);
+        take = input.start(settings,false,false,!bpmChanged && !modeChanged);
         referenced = false;
         started = Clock::now();
         onLiveChange(false);
@@ -399,15 +464,28 @@ protected:
     if (tabAudio.Contains(x, y)) { setupTab = 0; dirty = true; return; }
     if (tabSync.Contains(x, y)) { setupTab = 1; dirty = true; return; }
     if (tabView.Contains(x, y)) { setupTab = 2; dirty = true; return; }
-
+    if ((isStandalone || pluginClick) && tabRhythm.Contains(x,y)) { setupTab=3; dirty=true; return; }
+    if (setupTab==3) {
+      if (calibrating) return;
+      for (unsigned i=0;i<6;++i) if (patterns[i].Contains(x,y)) rhythm=(rhythm&8)|patternCodes[i];
+      if (gapBtn.Contains(x,y)) rhythm^=8;
+      if (pluginClick && routeMain.Contains(x,y)) separateClick=false;
+      if (pluginClick && routeAux.Contains(x,y)) separateClick=true;
+      onLiveChange(false);
+      dirty=true;
+      return;
+    }
     const auto before = settings;
     if (setupTab == 0) {
+      if (running && calibrating) return;
+      for (unsigned i=0;i<3;++i)
+        if (analysisBtns[i].Contains(x,y)) settings.analysis=i;
       if (inDi.Contains(x, y)) settings.selectMic(false);
       if (inMic.Contains(x, y)) settings.selectMic(true);
       if (isStandalone) {
         for (unsigned i = 0; i < 4; ++i)
           if (monBtns[i].Contains(x, y)) { onSelectMonitor(i); dirty = true; return; }
-        if (drvBtn.Contains(x, y)) { onCycleDriver(); dirty = true; return; }
+        if (drvBtn.Contains(x, y)) { onChooseDriver(); dirty = true; return; }
         if (usingAsio) {
           for (unsigned i = 0; i < 5; ++i)
             if (bufBtns[i].Contains(x, y)) { onSelectBuffer(i); dirty = true; return; }
@@ -422,6 +500,8 @@ protected:
     if (setupTab == 1) {
       if (reference.Contains(x, y) && !calibrating) {
         settings.mode = Mode(std::min(options-1, int((x-reference.L)*options/reference.W())));
+        if (pluginClick && !demo && settings.mode==Mode::Internal && !clickLevel)
+          clickLevel=1;
       }
       if (gate.Contains(x, y) && !calibrating)
         adjust(gate, x, settings.gateDb, 3, -60, -6);
@@ -431,6 +511,16 @@ protected:
         return;
       }
       if (settings.mode != Mode::First && !calibrating) {
+        if (isStandalone && (usingAsio || coreAudio) && loopBtn.Contains(x,y) &&
+            !running && !demo && !settings.mic && settings.analysis && confirmLoop()) {
+          setupOpen=false;
+          monitorMask=0;
+          begin(true,false,true);
+          return;
+        }
+        if (usingAsio && autoDelayBtn.Contains(x,y)) settings.autoDelay=!settings.autoDelay;
+        if (delay.Contains(x,y) || (asioDelayBtn.Contains(x,y) && asioDelayTenths>=0))
+          settings.autoDelay=false;
         if (delay.Contains(x, y))
           adjust(delay, x, settings.offset, shift ? 100 : ctrl ? 1 : 10, -1500, 1500);
         if (asioDelayBtn.Contains(x, y) && asioDelayTenths >= 0)
@@ -460,6 +550,7 @@ protected:
 
   void click(float x, float y, bool shift, bool ctrl)
   {
+    if (calibrating && !running) calibrating=loopback=false;
     // 1. Report overlay intercepts clicks when open
     if (reportOpen) {
       if (reportClose.Contains(x, y) || !reportBox.Contains(x, y)) {
@@ -470,6 +561,19 @@ protected:
         begin(false);
       }
       return;
+    }
+
+    // Select a single quarter first, then add/remove quarters. An empty
+    // selection restores the underlying click grid, including swing and GAP.
+    if ((isStandalone || pluginClick) && !demo && !calibrating) {
+      for (unsigned i=0;i<4;++i) if (beatKeys[i].Contains(x,y)) {
+        const unsigned bit=1u<<(4+i);
+        rhythm=shift ? (rhythm&15)|bit : rhythm^bit;
+        if (!clickLevel && (rhythm>>4)) onCycleClick();
+        else onLiveChange(false);
+        dirty=true;
+        return;
+      }
     }
 
     // 2. Setup drawer intercepts clicks when open (header buttons stay clickable)
@@ -509,17 +613,36 @@ protected:
       return;
     }
 
+    if (pluginClick && !demo && !calibrating && settings.mode!=Mode::Host &&
+        dawShortcut.Contains(x,y)) {
+      const auto before=settings;
+      settings.mode=Mode::Host;
+      display={};
+      applyLiveSetting(before);
+      return;
+    }
+    if (waitingForHost() && firstShortcut.Contains(x,y)) {
+      auto before=settings;
+      if (display.value>=400 && display.value<=2400) settings.bpm=(display.value+5)/10;
+      settings.mode=Mode::First;
+      display={};
+      applyLiveSetting(before);
+      return;
+    }
+
     // 5. Bottom 5 controls (ALWAYS editable even while running!)
     if (optionsBtn.Contains(x, y)) { optionsOpen = true; dirty = true; return; }
 
-    if (!demo && !calibrating) {
+    if (!calibrating) {
       const auto before = settings;
       if (settings.mode != Mode::Host && tempo.Contains(x, y))
         adjust(tempo, x, settings.bpm, shift ? 10 : 1, 40, 240);
-      if (grid.Contains(x, y))
-        settings.division = settings.division == 4 ? 1 : settings.division * 2;
-      if (clickBox.Contains(x, y)) {
-        if (isStandalone) { onCycleClick(); dirty = true; return; }
+      if (grid.Contains(x,y)) {
+        constexpr int next[]{1,2,4,bv::Settings::swingCode,3,1};
+        settings.setGrid(next[settings.gridCode()]);
+      }
+      if (!demo && clickBox.Contains(x, y)) {
+        if (isStandalone || pluginClick) { onCycleClick(); dirty = true; return; }
         if (settings.mode != Mode::First) { setupOpen = true; setupTab = 1; dirty = true; return; }
       }
       if (before != settings) { applyLiveSetting(before); return; }
@@ -635,10 +758,10 @@ protected:
 
   Frame snapshot() {
     dirty = false;
-    const auto ms = demo ? millis() : 0;
-    lastStep = ms / 250;
+    const auto ticks = demo ? demoTicks() : 0;
+    lastStep = ticks / 60000;
     const int index = lastStep % offsets.size();
-    const float phase = smooth ? (ms % 250) / 250.f : 0.f;
+    const float phase = smooth ? (ticks % 60000) / 60000.f : 0.f;
     const int visible = demo ? 9 : count;
     const bool waiting = !demo && running && (noStream || (settings.mode == Mode::Host &&
       !calibrating && (display.state == State::Missing || display.state == State::Paused)));

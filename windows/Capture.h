@@ -172,8 +172,8 @@ public:
     return S_OK;
   }
 
-  HRESULT start(bv::Mixer& mixer) {
-    HRESULT hr = fill(mixer);
+  HRESULT start(bv::Mixer& mixer,std::atomic<long long>& played) {
+    HRESULT hr = fill(mixer,played);
     if (FAILED(hr)) return hr;
     hr = audio->Start();
     started = SUCCEEDED(hr);
@@ -181,10 +181,12 @@ public:
   }
   ~Output() { if (started) audio->Stop(); }
 
-  HRESULT fill(bv::Mixer& mixer) {
+  HRESULT fill(bv::Mixer& mixer,std::atomic<long long>& played) {
     UINT32 padding = 0;
     HRESULT hr = audio->GetCurrentPadding(&padding);
-    if (FAILED(hr) || padding >= format.target) return hr;
+    if (FAILED(hr)) return hr;
+    played.store(mixer.rendered()-padding,std::memory_order_relaxed);
+    if (padding >= format.target) return hr;
     const UINT32 n = format.target-padding;
     BYTE* data = nullptr;
     if (FAILED(hr = render->GetBuffer(n,&data))) return hr;
@@ -303,7 +305,7 @@ class Capture {
         // capture is delivering audio, even when the input is silent.
         if (sound && !packets) {
           stage = "output_start";
-          if (FAILED(hr = output.start(mixer))) return hr;
+          if (FAILED(hr = output.start(mixer,played))) return hr;
           stage = "capture";
           lastOutput = now;
         }
@@ -315,7 +317,7 @@ class Capture {
         maxPacket = std::max(maxPacket,n);
       }
       if (event == WAIT_OBJECT_0+2) {
-        if (FAILED(hr = output.fill(mixer))) {
+        if (FAILED(hr = output.fill(mixer,played))) {
           stage = "output_write";
           return hr;
         }
@@ -331,6 +333,9 @@ public:
   bool mmcss = false;
   bv::Mixer mixer; // read only after stop()
   const char* stage = "init";
+  std::atomic<unsigned> rhythm{0};
+  std::atomic<int> division{1};
+  std::atomic<long long> played{-1};
   std::atomic<unsigned long long> latestFrame{0};
   std::atomic<bool> online{false}, finished{false};
   HRESULT result = S_OK;
@@ -350,6 +355,10 @@ public:
   void start(const std::wstring& selected, const std::wstring& sink, bv::Playback options,
              HWND owner, const asio::Device* device, unsigned requested) {
     usingAsio = device!=nullptr;
+    rhythm=options.rhythm;
+    options.liveRhythm=&rhythm;
+    division=options.division;
+    options.liveDivision=&division;
     playback = options;
     outputId = sink;
     outputFormat = {};
@@ -360,6 +369,8 @@ public:
     format = {};
     online = finished = false;
     latestFrame = 0;
+    played=-1;
+    input.preparePractice(options.countIn);
     packets = frames = silentFrames = maxPacket = 0;
     result = S_OK;
     if (device) {

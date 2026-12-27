@@ -64,6 +64,7 @@ void checkTransport() {
     device.process(48000, input, 1, data.size(), t);
     auto display = device.display(take);
     CHECK(display.state == state);
+    CHECK(device.readLevel()==10001); // live peak even when transport is paused or missing
     int n = 0;
     device.drain(take, [&](Hit h) {
       CHECK(h.newSegment == segment && !h.reference);
@@ -173,6 +174,17 @@ void checkTempoBoundaries() {
 }
 
 int main() {
+  HostTimeline map;
+  map.append(0,96000,48000,{-1,120,0,true});
+  Settings s;
+  s.setGrid(Settings::swingCode);
+  CHECK(map.match(16000,48000,s).step==-1);
+  CHECK(map.match(40000,48000,s).step==1);
+  CHECK(std::abs(map.match(40000,48000,s).deltaMs)<1e-8);
+  CHECK(map.match(33000,48000,s).step==1);
+  s.setGrid(3);
+  CHECK(map.match(32000,48000,s).step==1);
+  CHECK(std::abs(map.match(32000,48000,s).deltaMs)<1e-8);
   for (int hz : {44100, 48000, 96000})
     for (int block : {32, 127, 512, 1024}) checkDelay(hz, block);
   checkInternal();

@@ -118,7 +118,53 @@ void testAudioChoice() {
   std::puts("PASS settings: restore by class, reorder, missing driver, invalid size, reset");
 }
 
+void checkPracticeClock() {
+  Instance instance;
+  auto* driver=new Fake(48000);
+  instance.Attach(driver);
+  bv::Input input;
+  bv::Mixer mixer;
+  std::atomic<unsigned long long> cursor{0};
+  std::atomic<int> div{2};
+  Stream stream(input,mixer,cursor);
+  const char* stage=nullptr;
+  bv::Settings settings{120,2,-36,bv::Mode::Internal};
+  input.preparePractice(true);
+  auto take=input.start(settings);
+  CHECK(stream.open(instance,{1,.1f,120,true,2,true,&div},64,stage)==S_OK);
+  int hits=0;
+  for (int pos=0;pos<192000;pos+=64) {
+    if (pos==144000) {
+      div=4;
+      settings.division=4;
+      take=input.start(settings);
+    }
+    const int h=pos/64%2;
+    auto& a=driver->audio;
+    for (int j=0;j<64;++j) {
+      const int f=pos+j;
+      a[0][h][j]=(f==48000 || f==96000 || f==150000) ? 0x40000000 : 0;
+    }
+    driver->cb->swap(h,1);
+    for (int j=0;j<64;++j) {
+      const int f=pos+j;
+      const int interval=f<96000?24000:f<144000?12000:6000;
+      if (f%interval==1) CHECK(a[2][h][j]!=0 && a[2][h][j]==a[3][h][j]);
+      if (f%interval>=576) CHECK(a[2][h][j]==0);
+      if (a[0][h][j]) CHECK(a[2][h][j]>800000000); // monitor stays on during count-in
+    }
+    input.drain(take,[&](bv::Hit hit){
+      CHECK(hit.sample==(hits?150000:96000));
+      CHECK(hit.step==(hits?9:0) && hit.deltaMs==0);
+      ++hits;
+    });
+  }
+  CHECK(hits==2 && mixer.clicks()==16 && cursor==192000);
+  std::puts("PASS ASIO count-in, monitor, 1/8 to 1/16 live switch, scoring phase");
+}
+
 int main() {
+  checkPracticeClock();
   testAudioChoice();
   for (int type:{16,17,18,19,20,24,25,26,27}) {
     Codec c;

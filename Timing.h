@@ -14,16 +14,39 @@ namespace bv {
 // Calculate absolute positions from the origin. Never accumulate rounded periods.
 class Grid {
   std::int64_t rate, stepsPerMinute;
+  bool swing;
 public:
-  Grid(int hz, Settings s) : rate(hz), stepsPerMinute(s.bpm * s.division) {}
+  Grid(int hz, Settings s) : rate(hz), stepsPerMinute(s.bpm * (s.swing ? 3 : s.division)), swing(s.swing) {}
 
   std::int64_t position(std::int64_t step) const {
+    if (swing) step=Settings::tripletSlot(step);
     const auto bias = step < 0 ? -stepsPerMinute / 2 : stepsPerMinute / 2;
     return (step * rate * 60 + bias) / stepsPerMinute;
   }
 
+  // Inverse of position() for a non-negative playback cursor. Use the
+  // same nearest-sample boundaries for UI transitions and click synthesis.
+  std::int64_t stepAt(std::int64_t frame) const {
+    const auto slot=(frame*stepsPerMinute + (stepsPerMinute-1)/2)/(rate*60);
+    return swing ? slot*2/3 : slot;
+  }
+
   Hit match(std::int64_t origin, std::int64_t sample) const {
     const auto offset = sample - origin;
+    if (swing) {
+      const auto quarter=std::int64_t(std::floor(double(offset)*stepsPerMinute/(rate*180)));
+      auto step=quarter*2;
+      auto error=offset-position(step);
+      for (auto k=step+1;k<=quarter*2+2;++k) {
+        const auto candidate=offset-position(k);
+        if (std::abs(candidate)<std::abs(error) ||
+            (std::abs(candidate)==std::abs(error) && offset>=0)) {
+          step=k;
+          error=candidate;
+        }
+      }
+      return {sample,step,error*1000./rate,false};
+    }
     const auto step = (offset * stepsPerMinute + (offset < 0 ? -rate : rate) * 30) / (rate * 60);
     return {sample, step, (offset - position(step)) * 1000.0 / rate, false};
   }
@@ -35,17 +58,20 @@ class Analyzer {
   int rate = 0;
   bool tracking = false, segment = false;
   std::int64_t cursor = 0, origin = -1;
+  std::int64_t firstScoredFrame=0;
   int holdoff = 0;
   OnsetDetector detector;
   HostTimeline timeline;
 
 public:
-  void reset(int hz, Settings s) {
+  void reset(int hz, Settings s, std::int64_t start=0, std::int64_t lead=0) {
     *this = Analyzer{};
     grid = Grid(hz, s);
     settings = s;
     rate = hz;
-    if (s.mode == Mode::Internal) origin = 0;
+    cursor=start;
+    firstScoredFrame=lead;
+    if (s.mode == Mode::Internal) origin = lead;
     detector.reset(hz, s.gateDb);
     // Keep fast sixteenths available even if the displayed grid is coarser.
     holdoff = std::min(hz * 70 / 1000, hz * 9 / s.bpm);
@@ -53,11 +79,17 @@ public:
 
   // One-based sixteenth-note phase, zero before a reference is established.
   unsigned phase() const {
+    if ((settings.division==3 || settings.swing) && (settings.mode==Mode::Host || (origin>=0 && cursor>=origin))) {
+      const auto step=settings.mode==Mode::Host ?
+        std::int64_t(std::floor(timeline.nextBeat()*3)) : Grid(rate,{settings.bpm,3}).stepAt(cursor-origin);
+      const int slot=int((step%12+12)%12);
+      return 1+4*(slot/3)+slot%3;
+    }
     if (settings.mode == Mode::Host) {
       const auto tick = static_cast<std::int64_t>(std::floor(timeline.nextBeat() * 4));
       return unsigned((tick % 16 + 16) % 16) + 1;
     }
-    if (origin < 0) return 0;
+    if (origin < 0 || cursor < origin) return 0;
     return unsigned(((cursor - origin) * settings.bpm / (rate * 15)) % 16) + 1;
   }
 
@@ -67,7 +99,15 @@ public:
     if (synced) {
       if (host.state(frames) != State::Running) {
         tracking = false;
-        return 0;
+        // Live monitoring continues while the DAW clock is stopped or absent.
+        // Do not advance the detector or score against a frozen timeline.
+        float peak=0;
+        for (int ch=0;ch<channels;++ch)
+          for (int i=0;i<frames;++i) {
+            const float x=float(inputs[ch][i]);
+            if (std::isfinite(x)) peak=std::max(peak,std::abs(x));
+          }
+        return peak;
       }
       if (!tracking || std::abs(timeline.nextBeat() - host.ppq) > host.bpm * 2 / (60 * rate)) {
         reset(rate, settings);
@@ -79,6 +119,14 @@ public:
     }
     float peak = 0;
     for (int i = 0; i < frames; ++i, ++cursor) {
+      if (cursor < firstScoredFrame) {
+        // Keep the meter responsive without priming the detector during count-in.
+        for (int ch=0;ch<channels;++ch) {
+          const float x=float(inputs[ch][i]);
+          if (std::isfinite(x)) peak=std::max(peak,std::abs(x));
+        }
+        continue;
+      }
       const auto at = detector.detect(inputs, channels, i, cursor, holdoff, peak);
       if (at < 0) continue;
       if (synced) {
@@ -109,6 +157,9 @@ class Input {
   static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
   std::atomic<std::uint64_t> request{0}, status{0};
   std::atomic<unsigned> write{0}, read{0}, overflow{0}, level{0};
+  // Continuous clock for standalone capture and optional internal plug-in practice.
+  std::int64_t streamFrame=-1, leadFrames=0;
+  int reportedDelay=-1;
   unsigned serial = 0; // editor only
   unsigned active = 0; // audio only
   int rate = 0;
@@ -116,22 +167,40 @@ class Input {
   Settings settings;
   DelayMeter delay;
   NoiseMeter noise;
-  bool measuringNoise = false;
+  bool measuringNoise = false, loopback=false;
   float gate = 0;
 
 public:
-  unsigned start(Settings s, bool measureNoise = false) {
+  // Called before the first device callback, with the previous stream stopped.
+  void preparePractice(bool countIn) {
+    reportedDelay=-1;
+    streamFrame=0;
+    leadFrames=countIn ? -1 : 0;
+  }
+
+  void reportDelay(int tenths) {
+    reportedDelay=tenths>=0 && tenths<=1500 ? tenths : -1;
+  }
+
+  struct PracticeBlock {
+    std::int64_t frame=0;
+    int bpm=0, division=1;
+  };
+
+  unsigned start(Settings s, bool measureNoise = false, bool loop=false, bool keepClock=false) {
     // Publish the take ID and its settings in one atomic operation.
-    if (++serial == 0) ++serial;
+    if (++serial >= (1u<<27)) serial=1;
     const unsigned take = serial;
-    const unsigned config = s.bpm | (s.division << 8) | (-s.gateDb << 11) |
+    const unsigned config = s.bpm | (s.gridCode() << 8) | (-s.gateDb << 11) |
       (unsigned(s.mode) << 17) | (unsigned(s.offset + 1500) << 19) |
       (unsigned(measureNoise) << 31);
     read.store(write.load());
     level.store(0);
     overflow.store(0);
     status.store(0);
-    request.store((std::uint64_t(take) << 32) | config);
+    request.store((std::uint64_t(s.analysis & 3) << 62) |
+                  (std::uint64_t(s.autoDelay) << 61) | (std::uint64_t(loop) << 60) |
+                  (std::uint64_t(keepClock) << 59) | (std::uint64_t(take) << 32) | config);
     return take;
   }
 
@@ -166,21 +235,47 @@ public:
   }
 
   template<class T>
-  void process(int hz, T* const* inputs, int channels, int frames, Transport host = {}) {
+  void process(int hz, T* const* inputs, int channels, int frames, Transport host = {},
+               PracticeBlock* practice=nullptr) {
+    if (practice) *practice={};
     const auto command = request.load(std::memory_order_acquire);
-    const unsigned take = command >> 32;
+    const unsigned take = (command >> 32) & 0x07ffffff;
     if (!take || channels <= 0 || hz < 8000 || hz > 768000 || frames <= 0) return;
     if (active != take || rate != hz) {
+      const bool resume=active && rate==hz && ((command>>59)&1) &&
+        settings.mode==Mode::Internal && settings.bpm==int(command&255);
       active = take;
       rate = hz;
       const unsigned config = unsigned(command);
       settings = {int(config & 255), int((config >> 8) & 7), -int((config >> 11) & 63),
                   Mode((config >> 17) & 3), int((config >> 19) & 4095) - 1500};
+      settings.setGrid(settings.division);
+      settings.analysis = command >> 62;
+      if (((command >> 61)&1) && reportedDelay>=0 && settings.mode==Mode::Internal)
+        settings.offset=reportedDelay;
+      loopback=(command>>60)&1;
       measuringNoise = config >> 31;
       noise = {};
-      analyzer.reset(rate, settings);
+      if (practice) {
+        if (settings.mode!=Mode::Internal) { streamFrame=-1; leadFrames=0; }
+        else if (!resume) preparePractice(true);
+      }
+      if (leadFrames<0) leadFrames=Grid(rate,{settings.bpm,1}).position(4);
+      analyzer.reset(rate, settings, streamFrame<0 ? 0 : streamFrame,leadFrames);
       delay = {};
       gate = std::pow(10.f, settings.gateDb / 20.f);
+    }
+    if (practice && settings.mode==Mode::Internal)
+      *practice={streamFrame,settings.bpm,settings.gridCode()};
+    if (streamFrame>=0) streamFrame+=frames;
+    if (settings.analysis && (loopback || measuringNoise || settings.mode!=Mode::Measure)) {
+      if (settings.analysis>unsigned(channels)) {
+        status.store((std::uint64_t(take)<<32) | unsigned(State::Stereo));
+        level.store(1);
+        return;
+      }
+      inputs+=settings.analysis-1;
+      channels=1;
     }
     if (measuringNoise) {
       const float peak = noise.process(inputs, channels, frames, rate);
@@ -192,7 +287,7 @@ public:
       return;
     }
     if (settings.mode == Mode::Measure) {
-      delay.process(inputs, channels, frames, rate, gate);
+      delay.process(inputs, channels, frames, rate, gate, loopback);
       status.store((std::uint64_t(take) << 32) | unsigned(delay.state) | (delay.progress() << 3) | (delay.offset << 8));
       level.store(1);
       return;

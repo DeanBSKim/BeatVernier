@@ -23,6 +23,22 @@ ctest --test-dir build/win -C MinSizeRel --output-on-failure
 
 자동 테스트는 독립 앱 자체 검사와 ASIO 모의 시험을 실행한다. VST3를 활성화한 경우 창을 만들 수 있는 세션에서 시험용 호스트로 실제 모듈을 로드한다.
 
+### REAPER용 BeatVernier Click
+
+일반 플러그인과 Click 버전은 같은 소스를 사용하지만 파일명과 VST3 클래스 ID가 다릅니다. Click을 쓰던 프로젝트의 경우 별도 대상인 `BeatVernier-click`을 빌드합니다. 이 대상은 기본 빌드에 포함되지 않습니다.
+
+```powershell
+cmake -S . -B build/win -G "Visual Studio 17 2022" -A x64 -DBV_WINDOWS_VST3=ON
+cmake --build build/win --config MinSizeRel
+cmake --build build/win --config MinSizeRel --target BeatVernier-click
+ctest --test-dir build/win -C MinSizeRel --output-on-failure
+.\build\win\windows\MinSizeRel\vst3_host.exe .\build\win\out\MinSizeRel\BeatVernierClick.vst3\Contents\x86_64-win\BeatVernierClick.vst3 "BeatVernier Click"
+```
+
+직접 빌드했다면 REAPER를 닫고 `build/win/out/MinSizeRel/BeatVernierClick.vst3` 폴더 전체를 복사합니다. 사용자별 경로는 `%LOCALAPPDATA%\Programs\Common\VST3`이며 없으면 만듭니다. REAPER의 **Preferences → Plug-ins → VST**에 해당 경로를 추가한 뒤 다시 검색합니다. [Click 패키지 안내](../windows/Click-KO.txt)의 설치 스크립트는 패키지에 맞춰 준비된 파일입니다. 소스의 `windows/Install-VST3.cmd`는 일반판 파일명을 사용합니다.
+
+배포할 때는 프로젝트 LICENSE, [한글 비트맵 라이선스](Hangul-OFL.txt), VST3 인터페이스 라이선스와 사용한 도구 모음의 런타임 라이선스를 함께 확인합니다.
+
 ### MinGW-w64 크로스 빌드
 
 Windows x64 테스트 파일은 MinGW-w64 GCC 14의 POSIX 스레드 버전으로 크로스 컴파일했다. Wine 10에서 자동 검사와 가상 입력으로 기동 및 중지, 로그 생성을 확인했다. v0.5.1 실행 파일은 Windows에서 Scarlett Solo 4세대와 함께 시험했다. Visual Studio 빌드는 아직 미검증이다.
@@ -33,6 +49,16 @@ cmake -S . -B build/win64 -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_SYSTEM_
   -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres
 cmake --build build/win64
 ```
+
+## macOS 독립 앱
+
+macOS 12 이상에서 최신 Xcode Command Line Tools를 설치한 뒤 저장소 루트에서 실행합니다.
+
+```sh
+bash macos/build.command
+```
+
+스크립트가 Cocoa·CoreAudio 독립 앱을 빌드하고 로컬 서명과 arm64·x86_64 포함 여부를 확인합니다. 결과물은 `build/mac/BeatVernier.app`과 `build/mac/BeatVernier-macOS.zip`입니다. Apple 공증과 AU·VST3 빌드는 포함하지 않습니다. [입력 권한 및 오인페 설정](../macos/README-KO.md)
 
 ## Linux 빌드
 
@@ -56,4 +82,3 @@ ctest --test-dir build/pixel -V
 
 - 픽셀 크기는 빌드할 때 `-DBV_SCALE=1`부터 `-DBV_SCALE=6`까지 정수로 지정한다. 기본 1배는 640×360, 2배는 1280×720이다. 실행 중 크기 조절은 지원하지 않는다.
 - 기존 NanoVG UI는 별도 빌드 디렉터리에서 `-DBV_PIXEL=OFF`를 지정한다. 이때만 독립 앱과 CLAP 파일 옆에 각자의 `.resources` 폴더를 유지한다.
-- macOS 빌드와 패키지는 미검증이다. AU는 지원하지 않는다.

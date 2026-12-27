@@ -42,7 +42,7 @@ public:
     events = _wfopen((folder+L"\\session.log").c_str(),L"wb");
     hits = _wfopen((folder+L"\\hits.csv").c_str(),L"wb");
     if (!events || !hits) return false;
-    if (std::fprintf(hits,"take,hit_no,kind,sample,sample_rate_hz,time_ms,step,delta_ms,bpm,grid_denominator,gate_db,offset_ms\r\n") < 0 ||
+    if (std::fprintf(hits,"take,hit_no,kind,sample,sample_rate_hz,time_ms,step,delta_ms,bpm,grid_denominator,gate_db,offset_ms,grid_name\r\n") < 0 ||
         std::fflush(hits)) return false;
     using VersionFn = LONG (WINAPI*)(OSVERSIONINFOW*);
     auto version = std::bit_cast<VersionFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"RtlGetVersion"));
@@ -69,8 +69,8 @@ public:
     if (std::fprintf(hits,"%u,%u,%s,%lld,%u,%.4f,%lld,",take,index,hit.reference?"reference":"scored",
                      static_cast<long long>(hit.sample),hz,hit.sample*1000./hz,static_cast<long long>(hit.step))<0 ||
         (!hit.reference && std::fprintf(hits,"%.4f",hit.deltaMs)<0) ||
-        std::fprintf(hits,",%d,%d,%d,%.1f\r\n",s.bpm,4*s.division,s.gateDb,
-                     s.mode==bv::Mode::First ? 0. : s.offset/10.)<0 || std::fflush(hits))
+        std::fprintf(hits,",%d,%d,%d,%.1f,%s\r\n",s.bpm,4*s.division,s.gateDb,
+                     s.mode==bv::Mode::First ? 0. : s.offset/10.,s.gridName())<0 || std::fflush(hits))
       failed = true;
   }
 

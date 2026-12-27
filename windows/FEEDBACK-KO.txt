@@ -1,5 +1,6 @@
-BeatVernier 0.5.1  |  테스트 메모
+BeatVernier 0.7.0  |  테스트 메모
 
+ANALYSIS 채널, 그리드, RHYTHM 패턴, GAP, AUTO 보정 여부와 표시된 ms
 사용 장치(없음 / 내장 마이크 / 오인페 제품명 및 입력 채널)
 Output 장치, Monitor 채널, Click 크기, 오인페 Direct Monitor 사용 여부
 드라이버 이름과 버전, ASIO는 창 제목의 실제 Hz와 samples, WASAPI는 request shorter period 설정, 헤드폰 연결 위치(오인페 / PC / 무선)

@@ -164,6 +164,7 @@ class Stream {
     // Same callback, same sample index. No monitor queue, resampler or
     // asynchronous renderer. Deliver audio before running the detector.
     if (outs) {
+      mixer.updateGrid();
       for (unsigned i=0; i<frames; ++i) {
         float x=0;
         for (unsigned ch=0; ch<ins; ++ch)
@@ -244,9 +245,12 @@ public:
       }
     }
     if (driver->latencies(&inputDelay,&outputDelay)!=0) inputDelay=outputDelay=-1;
+    if (outs && inputDelay>=0 && outputDelay>=0)
+      input.reportDelay(int(std::llround((double(inputDelay)+outputDelay)*10000/hz)));
     for (auto& b:block) b.resize(frames);
     // The mixer supplies only the metronome on this path.
-    mixer.prepare({0,sound.click,sound.bpm},hz,hz);
+    sound.monitor=0;
+    mixer.prepare(sound,hz,hz);
     stage="asio_start";
     enabled=true;
     if ((error=driver->start())) { enabled=false; return E_FAIL; }

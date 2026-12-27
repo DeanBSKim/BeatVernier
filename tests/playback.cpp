@@ -44,7 +44,81 @@ void checkLatency(unsigned period) {
   CHECK(m.sample()>.1f);
 }
 
+void checkSubdivisions() {
+  for (int rate:{44100,48000,96000}) for (int bpm:{40,90,120,137,240}) {
+    for (int div:{1,2,4}) {
+      bv::Mixer m;
+      m.prepare({0,.2f,bpm,true,div,true},rate,rate);
+      bv::Grid grid(rate,{bpm,div});
+      int count=0;
+      for (int i=0;i<8*div;++i) {
+        const bool tick=i>=4*div || i%div==0;
+        if (tick) ++count;
+        const auto end=grid.position(i+1);
+        while (m.rendered()<end) {
+          auto pos=m.rendered();
+          const float v=m.sample();
+          CHECK(m.clicks()==count);
+          if (pos==grid.position(i)+1) CHECK((v!=0)==tick);
+        }
+      }
+      CHECK(count==4+4*div);
+    }
+  }
+  std::atomic<int> div{1};
+  bv::Mixer m;
+  m.prepare({0,.2f,120,true,1,true,&div},48000,48000);
+  for (int i=0;i<144000;++i) {
+    if (i==27136) div=2;   // still four count-in ticks
+    if (i==110144) div=4;  // between beats, preserve the phase
+    if (i==127104) div=1;
+    if (!(i%64)) m.updateGrid();
+    const auto before=m.clicks();
+    m.sample();
+    CHECK((m.clicks()!=before)==(i%24000==0 || i==108000 || i==114000 || i==126000));
+  }
+}
+
 int main() {
+  CHECK(bv::restoreRhythm(12)==168 && bv::restoreRhythm(5)==16);
+  for (unsigned mask=1;mask<=15;++mask) {
+    bv::Playback opts{0,.1f,120,true,4,true};
+    opts.rhythm=(mask<<4)|8;
+    bv::Mixer m;
+    m.prepare(opts,48000,48000);
+    for (int q=0;q<24;++q) {
+      auto before=m.clicks();
+      for (int i=0;i<24000;++i) m.sample();
+      const bool audible=q<4 || (q/4!=4 && (mask&(1u<<(q%4))));
+      CHECK(m.clicks()-before==int(audible));
+    }
+  }
+  for (int code:{3,5}) for (bool follow:{true,false}) {
+    bv::Playback opts{0,.1f,120,true,follow ? code : 1,false};
+    opts.rhythm=follow ? 0 : code==3 ? 6 : 7;
+    bv::Mixer m;
+    m.prepare(opts,48000,48000);
+    for (int i=0;i<48000;++i) {
+      auto before=m.clicks();
+      m.sample();
+      const bool expected=i%8000==0 && (code==3 || i%24000!=8000);
+      CHECK((m.clicks()!=before)==expected);
+    }
+  }
+  for (unsigned pattern=0;pattern<6;++pattern) {
+    bv::Playback sound{0,.1f,120,true,4,true};
+    sound.rhythm=pattern|8;
+    bv::Mixer mix;
+    mix.prepare(sound,48000,48000);
+    for (int step=0;step<96;++step) {
+      const int s=step-16;
+      bool audible=false;
+      for (int n=0;n<6000;++n) audible |= mix.sample()!=0;
+      const bool expected[]{true,s%4==0,s%2==0,true,s%8==4,s%16==0};
+      CHECK(audible==(s<0 ? step%4==0 : (s/16!=3 && expected[pattern])));
+    }
+  }
+  checkSubdivisions();
   CHECK(bv::shortPeriodFrames(48000,480,48,96,480)==144);
   CHECK(bv::shortPeriodFrames(44100,441,1,220,441)==220);
   CHECK(bv::shortPeriodFrames(48000,480,0,96,480)==0);

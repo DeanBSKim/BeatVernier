@@ -3,8 +3,8 @@
 #define PLUG_NAME "BeatVernier"
 #define PLUG_CLASS_NAME BeatVernier
 #define PLUG_MFR "beomsangkim"
-#define PLUG_VERSION_HEX 0x00000501
-#define PLUG_VERSION_STR "0.5.1"
+#define PLUG_VERSION_HEX 0x00000700
+#define PLUG_VERSION_STR "0.7.0"
 #define PLUG_UNIQUE_ID 'BtVr'
 #define PLUG_MFR_ID 'BsKm'
 #define PLUG_URL_STR "https://github.com/beomsangkim/BeatVernier"
