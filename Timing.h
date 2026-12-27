@@ -14,12 +14,12 @@ namespace bv {
 // Calculate absolute positions from the origin. Never accumulate rounded periods.
 class Grid {
   std::int64_t rate, stepsPerMinute;
-  bool swing;
+  int split;
 public:
-  Grid(int hz, Settings s) : rate(hz), stepsPerMinute(s.bpm * (s.swing ? 3 : s.division)), swing(s.swing) {}
+  Grid(int hz, Settings s) : rate(hz), stepsPerMinute(s.bpm * (s.swing ? 300 : s.division)), split(s.swing ? s.split() : 0) {}
 
   std::int64_t position(std::int64_t step) const {
-    if (swing) step=Settings::tripletSlot(step);
+    if (split) step=step*150+(step%2 ? split-150 : 0);
     const auto bias = step < 0 ? -stepsPerMinute / 2 : stepsPerMinute / 2;
     return (step * rate * 60 + bias) / stepsPerMinute;
   }
@@ -28,13 +28,13 @@ public:
   // same nearest-sample boundaries for UI transitions and click synthesis.
   std::int64_t stepAt(std::int64_t frame) const {
     const auto slot=(frame*stepsPerMinute + (stepsPerMinute-1)/2)/(rate*60);
-    return swing ? slot*2/3 : slot;
+    return split ? slot/300*2+(slot%300>=split) : slot;
   }
 
   Hit match(std::int64_t origin, std::int64_t sample) const {
     const auto offset = sample - origin;
-    if (swing) {
-      const auto quarter=std::int64_t(std::floor(double(offset)*stepsPerMinute/(rate*180)));
+    if (split) {
+      const auto quarter=std::int64_t(std::floor(double(offset)*stepsPerMinute/(rate*18000)));
       auto step=quarter*2;
       auto error=offset-position(step);
       for (auto k=step+1;k<=quarter*2+2;++k) {
@@ -74,7 +74,7 @@ public:
     if (s.mode == Mode::Internal) {
       origin = lead;
       if (lead > 0) {
-        const auto delay = std::llround(s.offset * hz / 10000.0);
+        const auto delay = std::llround((s.offset+10*s.targetMs) * double(hz) / 10000.0);
         const auto halfStep = std::max<std::int64_t>(0, -grid.position(-1) / 2);
         const auto pre = std::min<std::int64_t>(halfStep, std::int64_t(hz) * 120 / 1000);
         firstScoredFrame = std::max<std::int64_t>(0, lead + delay - pre);
@@ -87,7 +87,14 @@ public:
 
   // One-based sixteenth-note phase, zero before a reference is established.
   unsigned phase() const {
-    if ((settings.division==3 || settings.swing) && (settings.mode==Mode::Host || (origin>=0 && cursor>=origin))) {
+    if (settings.swing && (settings.mode==Mode::Host || (origin>=0 && cursor>=origin))) {
+      const double beat = timeline.nextBeat();
+      const auto step=settings.mode==Mode::Host ?
+        std::int64_t(2*std::floor(beat)+(beat-std::floor(beat)>=settings.split()/300.)) :
+        grid.stepAt(cursor-origin);
+      return 1+unsigned((step%8+8)%8)*2;
+    }
+    if ((settings.division==3) && (settings.mode==Mode::Host || (origin>=0 && cursor>=origin))) {
       const auto step=settings.mode==Mode::Host ?
         std::int64_t(std::floor(timeline.nextBeat()*3)) : Grid(rate,{settings.bpm,3}).stepAt(cursor-origin);
       const int slot=int((step%12+12)%12);
@@ -127,6 +134,7 @@ public:
     }
     float peak = 0;
     for (int i = 0; i < frames; ++i, ++cursor) {
+      if (firstScoredFrame && cursor == firstScoredFrame) detector.endCountIn();
       const auto at = detector.detect(inputs, channels, i, cursor, holdoff, peak);
       if (at < 0) continue;
       if (at < firstScoredFrame) continue;
@@ -140,7 +148,7 @@ public:
         emit(Hit{at, 0, 0, true});
       } else {
         const auto delay = settings.mode == Mode::Internal
-          ? std::llround(settings.offset * rate / 10000.0) : 0;
+          ? std::llround((settings.offset+10*settings.targetMs)*double(rate)/10000.0) : std::llround(settings.targetMs*rate/1000.);
         const auto hit = grid.match(origin + delay, at);
         if (firstScoredFrame > 0 && hit.step < 0) continue;
         emit(hit);
@@ -192,7 +200,7 @@ public:
 
   unsigned start(Settings s, bool measureNoise = false, bool loop=false, bool keepClock=false) {
     // Publish the take ID and its settings in one atomic operation.
-    if (++serial >= (1u<<27)) serial=1;
+    if (++serial >= (1u<<18)) serial=1;
     const unsigned take = serial;
     const unsigned config = s.bpm | (s.gridCode() << 8) | (-s.gateDb << 11) |
       (unsigned(s.mode) << 17) | (unsigned(s.offset + 1500) << 19) |
@@ -201,7 +209,10 @@ public:
     level.store(0);
     overflow.store(0);
     status.store(0);
-    request.store((std::uint64_t(s.analysis & 3) << 62) |
+    // Bits 32..49 take ID, 50..53 swing preset, 54..58 signed target biased by 15.
+    request.store((std::uint64_t(s.swingIndex)<<50) |
+                  (std::uint64_t(s.targetMs+15)<<54) |
+                  (std::uint64_t(s.analysis & 3) << 62) |
                   (std::uint64_t(s.autoDelay) << 61) | (std::uint64_t(loop) << 60) |
                   (std::uint64_t(keepClock) << 59) | (std::uint64_t(take) << 32) | config);
     return take;
@@ -242,7 +253,7 @@ public:
                PracticeBlock* practice=nullptr) {
     if (practice) *practice={};
     const auto command = request.load(std::memory_order_acquire);
-    const unsigned take = (command >> 32) & 0x07ffffff;
+    const unsigned take = (command >> 32) & 0x3ffff;
     if (!take || channels <= 0 || hz < 8000 || hz > 768000 || frames <= 0) return;
     if (active != take || rate != hz) {
       const bool resume=active && rate==hz && ((command>>59)&1) &&
@@ -253,6 +264,8 @@ public:
       settings = {int(config & 255), int((config >> 8) & 7), -int((config >> 11) & 63),
                   Mode((config >> 17) & 3), int((config >> 19) & 4095) - 1500};
       settings.setGrid(settings.division);
+      settings.swingIndex = (command>>50)&15;
+      settings.targetMs = int((command>>54)&31)-15;
       settings.analysis = command >> 62;
       if (((command >> 61)&1) && reportedDelay>=0 && settings.mode==Mode::Internal)
         settings.offset=reportedDelay;
@@ -269,7 +282,7 @@ public:
       gate = std::pow(10.f, settings.gateDb / 20.f);
     }
     if (practice && settings.mode==Mode::Internal)
-      *practice={streamFrame,settings.bpm,settings.gridCode()};
+      *practice={streamFrame,settings.bpm,settings.playbackCode()};
     if (streamFrame>=0) streamFrame+=frames;
     if (settings.analysis && (loopback || measuringNoise || settings.mode!=Mode::Measure)) {
       if (settings.analysis>unsigned(channels)) {

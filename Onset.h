@@ -85,6 +85,8 @@ class OnsetDetector {
   }
 
 public:
+  // Keep filter and sustain history, but count-in hits cannot lock out beat one.
+  void endCountIn() { nextAllowed=0; }
   void reset(int hz, int gateDb) {
     *this = OnsetDetector{};
     gate = std::pow(10.f, gateDb / 20.f);
@@ -113,7 +115,10 @@ public:
     --remaining;
     float level = 0, edge = 0;
     bool recovered = false;
-    const bool blocked = now < nextAllowed;
+    bool blocked = now < nextAllowed;
+    // Allow separated, high-contrast thumb attacks after 50 ms.
+    const bool separated = blocked && now >= nextAllowed-holdoff+25*lookback &&
+                           now-lastAbove >= 4*lookback;
     // Track a slow-decaying playing level (tau = 1.5 s) so hot DI gain does
     // not turn low-level finger touches and release chatter into false hits.
     // Band scaling (0.16 raw / 0.12 wide / 0.05 transient) keeps -16 dB ghost notes.
@@ -155,6 +160,8 @@ public:
       level = std::max(level, std::abs(x - 0.75f * low));
       edge = std::max(edge, std::abs(high));
     }
+    if (separated && sampleMax >= std::max(2*gate, .6f*recentPeak) &&
+        edge >= transient.threshold(transientGate)) blocked=false;
     if (sampleMax > recentPeak) recentPeak = sampleMax;
     const auto broadAt = wide.update(level, wideGate, follow, now, blocked);
     const auto edgeAt = transient.update(edge, transientGate, follow, now, blocked);

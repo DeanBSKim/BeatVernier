@@ -80,6 +80,15 @@ void checkSubdivisions() {
 }
 
 int main() {
+  bv::Mixer custom;
+  bv::Settings s;
+  s.swing=true;
+  s.swingIndex=6;
+  custom.prepare({0,.1f,120,true,s.playbackCode()},48000,48000);
+  for (int i=0;i<14400;++i) custom.sample();
+  CHECK(custom.clicks()==1);
+  custom.sample();
+  CHECK(custom.clicks()==2);
   CHECK(bv::restoreRhythm(12)==168 && bv::restoreRhythm(5)==16);
   for (unsigned mask=1;mask<=15;++mask) {
     bv::Playback opts{0,.1f,120,true,4,true};

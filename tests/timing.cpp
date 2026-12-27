@@ -249,6 +249,47 @@ void checkCountIn() {
 }
 
 int main() {
+  for (int ratio=0;ratio<=13;++ratio) for (int target:{-15,0,10,15}) {
+    Settings s{120,2,-36,Mode::Internal};
+    s.swing=true;
+    s.swingIndex=ratio;
+    s.targetMs=target;
+    Grid g(48000,s);
+    const int offbeat=ratio ? 240*(54+ratio) : 16000;
+    CHECK(g.position(1)==offbeat && g.position(-1)==offbeat-24000);
+    CHECK(g.stepAt(offbeat-1)==0 && g.stepAt(offbeat)==1);
+    for (auto mode:{Mode::Internal,Mode::Host,Mode::First}) {
+      s.mode=mode;
+      Input bus;
+      auto take=bus.start(s);
+      std::vector<float> samples(24000);
+      if (mode==Mode::First) samples[0]=.7f;
+      samples[offbeat+48*target]=.7f;
+      float* p[]{samples.data()};
+      bus.process(48000,p,1,24000,{0,120,0,true});
+      int n=0;
+      bus.drain(take,[&](Hit h) {
+        if (!h.reference) { CHECK(h.step==1 && std::abs(h.deltaMs)<1e-6); ++n; }
+      });
+      CHECK(n==1);
+    }
+  }
+  for (int gap:{35,55}) {
+    Analyzer a;
+    a.reset(48000,{120,4,-36,Mode::Internal});
+    std::vector<float> x(98000);
+    x[0]=x[gap*48]=.6f;
+    float* p[]{x.data()};
+    int n=0;
+    a.process(p,1,4800,[&](Hit){++n;});
+    CHECK(n==(gap==55 ? 2 : 1));
+    a.reset(48000,{120,4,-36,Mode::Internal},0,96000);
+    x[96000-64*48]=.1f;
+    x[96000-15*48]=.5f;
+    n=0;
+    a.process(p,1,int(x.size()),[&](Hit h){CHECK(h.deltaMs==-15); ++n;});
+    CHECK(n==1);
+  }
   for (int rate:{44100,48000,96000}) for (int bpm:{40,120,137,240}) {
     Settings s{bpm};
     s.setGrid(Settings::swingCode);

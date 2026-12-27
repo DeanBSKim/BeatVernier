@@ -1,4 +1,5 @@
 #include <pluginterfaces/base/ipluginbase.h>
+#include <pluginterfaces/base/ibstream.h>
 #include <pluginterfaces/gui/iplugview.h>
 #include <pluginterfaces/vst/ivstaudioprocessor.h>
 #include <pluginterfaces/vst/ivsteditcontroller.h>
@@ -12,6 +13,41 @@
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x); std::exit(1); } } while(0)
 using namespace Steinberg;
 using namespace Steinberg::Vst;
+
+struct HostEdits final : IComponentHandler, IComponentHandler2 {
+  int refs=1, edits=0;
+  tresult PLUGIN_API queryInterface(const TUID id,void** obj) override {
+    if (std::memcmp(id,IComponentHandler2_iid,sizeof(TUID))) return kNoInterface;
+    *obj=static_cast<IComponentHandler2*>(this);
+    addRef();
+    return kResultOk;
+  }
+  uint32 PLUGIN_API addRef() override { return ++refs; }
+  uint32 PLUGIN_API release() override { return --refs; }
+  tresult PLUGIN_API beginEdit(ParamID) override { return kNotImplemented; }
+  tresult PLUGIN_API performEdit(ParamID,ParamValue) override { return kNotImplemented; }
+  tresult PLUGIN_API endEdit(ParamID) override { return kNotImplemented; }
+  tresult PLUGIN_API restartComponent(int32) override { return kNotImplemented; }
+  tresult PLUGIN_API setDirty(TBool state) override { if (state) ++edits; return kResultOk; }
+  tresult PLUGIN_API requestOpenEditor(FIDString) override { return kNotImplemented; }
+  tresult PLUGIN_API startGroupEdit() override { return kNotImplemented; }
+  tresult PLUGIN_API finishGroupEdit() override { return kNotImplemented; }
+};
+
+struct MemoryStream final : IBStream {
+  int32 data[15]{};
+  tresult PLUGIN_API queryInterface(const TUID,void**) override { return kNoInterface; }
+  uint32 PLUGIN_API addRef() override { return 1; }
+  uint32 PLUGIN_API release() override { return 1; }
+  tresult PLUGIN_API read(void* p,int32 n,int32* done) override {
+    CHECK(n==sizeof data); std::memcpy(p,data,n); *done=n; return kResultOk;
+  }
+  tresult PLUGIN_API write(void* p,int32 n,int32* done) override {
+    CHECK(n==sizeof data); std::memcpy(data,p,n); *done=n; return kResultOk;
+  }
+  tresult PLUGIN_API seek(int64,int32,int64*) override { return kNotImplemented; }
+  tresult PLUGIN_API tell(int64*) override { return kNotImplemented; }
+};
 
 template<class T> void run(IComponent* component,IAudioProcessor* p,int channels) {
   constexpr int size=sizeof(T)==4?kSample32:kSample64;
@@ -156,6 +192,8 @@ int main(int argc,char** argv) {
   IEditController* controller=nullptr;
   CHECK(component->queryInterface(IAudioProcessor_iid,(void**)&p)==kResultOk);
   CHECK(component->queryInterface(IEditController_iid,(void**)&controller)==kResultOk);
+  HostEdits edits;
+  CHECK(controller->setComponentHandler(&edits)==kResultOk);
   auto* view=controller->createView(ViewType::kEditor);
   ViewRect rect{};
   CHECK(view && view->getSize(&rect)==kResultOk && rect.getWidth()==640 && rect.getHeight()==360);
@@ -209,11 +247,24 @@ int main(int argc,char** argv) {
     if (ch==2) practice(component,p,child);
     CHECK(view->removed()==kResultOk && !IsWindow(child));
   }
+  CHECK(edits.edits>0 && edits.refs==2);
+  MemoryStream saved, check;
+  CHECK(component->getState(&saved)==kResultOk);
+  saved.data[1]=103; saved.data[2]=5; saved.data[4]=1; saved.data[5]=79;
+  saved.data[10]=6; saved.data[11]=10; saved.data[12]=160; saved.data[13]=2; saved.data[14]=1;
+  CHECK(component->setState(&saved)==kResultOk);
+  CHECK(view->attached(parent,kPlatformTypeHWND)==kResultOk);
+  CHECK(component->getState(&check)==kResultOk && !std::memcmp(saved.data,check.data,sizeof saved.data));
+  check.data[10]=99;
+  CHECK(component->setState(&check)==kResultFalse);
+  CHECK(view->removed()==kResultOk);
+  std::puts("PASS state round trip");
   DestroyWindow(parent);
   view->release();
   controller->release();
   p->release();
   component->terminate();
+  CHECK(edits.refs==1);
   CHECK(component->release()==0);
   f->release();
   CHECK(leave() && FreeLibrary(lib));

@@ -1,5 +1,6 @@
 // Win64 single-component effect. The host owns the audio device and clock.
 #include <pluginterfaces/base/ipluginbase.h>
+#include <pluginterfaces/base/ibstream.h>
 #include <pluginterfaces/gui/iplugview.h>
 #include <pluginterfaces/vst/ivstaudioprocessor.h>
 #include <pluginterfaces/vst/ivsteditcontroller.h>
@@ -29,6 +30,7 @@ constexpr char effectName[]="BeatVernier";
 #endif
 bool matches(FIDString a,FIDString b) { return a && std::memcmp(a,b,sizeof(TUID))==0; }
 
+class View;
 class Analyzer final : public IComponent, public IAudioProcessor, public IEditController,
                        public IProcessContextRequirements {
   std::atomic<uint32> refs{1};
@@ -97,7 +99,11 @@ public:
   std::atomic<long long> position{0};
   bv::Input input;
   bv::Settings settings{.mode=bv::Mode::Host};
-  bool attached=false;
+  IComponentHandler2* handler=nullptr;
+  ~Analyzer() { setComponentHandler(nullptr); }
+  View* editor=nullptr;
+  unsigned savedRhythm=0, savedLevel=0;
+  bool savedAux=false;
 
   tresult PLUGIN_API queryInterface(const TUID id,void** obj) override {
     if (matches(id,FUnknown_iid) || matches(id,IPluginBase_iid) || matches(id,IComponent_iid))
@@ -116,7 +122,7 @@ public:
     return n;
   }
   tresult PLUGIN_API initialize(FUnknown*) override { return kResultOk; }
-  tresult PLUGIN_API terminate() override { input.stop(); return kResultOk; }
+  tresult PLUGIN_API terminate() override { input.stop(); return setComponentHandler(nullptr); }
   tresult PLUGIN_API getControllerClassId(TUID) override { return kResultFalse; }
   tresult PLUGIN_API setIoMode(IoMode) override { return kResultOk; }
   int32 PLUGIN_API getBusCount(MediaType type,BusDirection dir) override {
@@ -144,8 +150,17 @@ public:
     return type==kAudio && i==0?kResultOk:kInvalidArgument;
   }
   tresult PLUGIN_API setActive(TBool) override { input.resetAudio(); return kResultOk; }
-  tresult PLUGIN_API setState(IBStream*) override { return kNotImplemented; }
-  tresult PLUGIN_API getState(IBStream*) override { return kNotImplemented; }
+  tresult PLUGIN_API setState(IBStream*) override;
+  tresult PLUGIN_API getState(IBStream* stream) override {
+    if (!stream) return kInvalidArgument;
+    const auto& s=settings;
+    // Fixed little-endian 32-bit fields on Win64. Never persist audio or hit history.
+    int32 data[]{0x31564242, s.bpm, s.gridCode(), s.gateDb, int(s.mode), s.offset,
+      s.mic, s.otherGateDb, s.otherOffset, int(s.analysis), s.swingIndex, s.targetMs,
+      int32(savedRhythm), int32(savedLevel), savedAux};
+    int32 n=0;
+    return stream->write(data,sizeof data,&n)==kResultOk && n==sizeof data ? kResultOk : kResultFalse;
+  }
   tresult PLUGIN_API setBusArrangements(SpeakerArrangement* in,int32 ni,SpeakerArrangement* out,int32 no) override {
     if (ni!=1 || (no!=1 && no!=2) || !in || !out || *in!=*out ||
         (no==2 && out[1]!=SpeakerArr::kStereo) ||
@@ -183,7 +198,7 @@ public:
   }
   tresult PLUGIN_API process(ProcessData& data) override {
     if (!data.numSamples || !data.numInputs || !data.numOutputs) return kResultOk;
-    if (data.numSamples<0 || !data.inputs || !data.outputs) return kInvalidArgument;
+    if (data.numSamples<0 || data.numInputs!=1 || data.numOutputs<1 || data.numOutputs>2 || !data.inputs || !data.outputs) return kInvalidArgument;
     auto& in=data.inputs[0];
     auto& out=data.outputs[0];
     if (in.numChannels!=out.numChannels || in.numChannels<1 || in.numChannels>2) return kInvalidArgument;
@@ -193,8 +208,8 @@ public:
     return kInvalidArgument;
   }
 
-  // No automatable parameters. Editor settings live for this instance.
-  tresult PLUGIN_API setComponentState(IBStream*) override { return kNotImplemented; }
+  // No automatable parameters. Project state is shared with the component.
+  tresult PLUGIN_API setComponentState(IBStream* stream) override { return setState(stream); }
   int32 PLUGIN_API getParameterCount() override { return 0; }
   tresult PLUGIN_API getParameterInfo(int32,ParameterInfo&) override { return kInvalidArgument; }
   tresult PLUGIN_API getParamStringByValue(ParamID,ParamValue,String128) override { return kInvalidArgument; }
@@ -203,7 +218,13 @@ public:
   ParamValue PLUGIN_API plainParamToNormalized(ParamID,ParamValue v) override { return v; }
   ParamValue PLUGIN_API getParamNormalized(ParamID) override { return 0; }
   tresult PLUGIN_API setParamNormalized(ParamID,ParamValue) override { return kInvalidArgument; }
-  tresult PLUGIN_API setComponentHandler(IComponentHandler*) override { return kResultOk; }
+  tresult PLUGIN_API setComponentHandler(IComponentHandler* host) override {
+    void* next=nullptr;
+    if (host) host->queryInterface(IComponentHandler2_iid,&next);
+    if (handler) handler->release();
+    handler=static_cast<IComponentHandler2*>(next);
+    return kResultOk;
+  }
   IPlugView* PLUGIN_API createView(FIDString name) override;
 };
 
@@ -246,6 +267,9 @@ class View final : public IPlugView, private bvui::PixelView {
   }
 
   void publishClick() {
+    owner.savedRhythm=rhythm;
+    owner.savedLevel=clickLevel;
+    owner.savedAux=separateClick;
     const bool practicing=running && !demo && !calibrating && settings.mode==bv::Mode::Internal;
     owner.clickControls.store(practicing ? clickLevel | (rhythm<<2) | (unsigned(separateClick)<<10) : 0,
                               std::memory_order_release);
@@ -290,10 +314,16 @@ class View final : public IPlugView, private bvui::PixelView {
       case WM_PAINT: self.bitmap.paint(hwnd,self.canvas); return 0;
       case WM_ERASEBKGND: return 1;
       case WM_LBUTTONDOWN: {
+        const auto before=self.settings;
+        const unsigned rhythm=self.rhythm, level=self.clickLevel;
+        const bool aux=self.separateClick;
         int cx=0, cy=0;
         if (win::Bitmap::toCanvas(hwnd,GET_X_LPARAM(l),GET_Y_LPARAM(l),cx,cy))
           self.click(float(cx),float(cy),GetKeyState(VK_SHIFT)<0,GetKeyState(VK_CONTROL)<0);
         self.publishClick();
+        if (self.owner.handler && (before!=self.settings || rhythm!=self.rhythm ||
+            level!=self.clickLevel || aux!=self.separateClick))
+          self.owner.handler->setDirty(true);
         [[fallthrough]];
       }
       case WM_TIMER:
@@ -309,13 +339,21 @@ class View final : public IPlugView, private bvui::PixelView {
         self.owner.clickControls=0;
         self.input.stop();
         self.running=self.calibrating=self.measuringNoise=false;
-        self.owner.attached=false;
+        self.owner.editor=nullptr;
         self.window=nullptr;
         break;
     }
     return DefSubclassProc(hwnd,msg,w,l);
   }
 public:
+  void restore() {
+    clickLevel=owner.savedLevel;
+    rhythm=owner.savedRhythm;
+    separateClick=owner.savedAux;
+    if (!demo) begin(false);
+    publishClick();
+  }
+
   explicit View(Analyzer& a) : PixelView(a.input,a.settings),owner(a) {
     owner.addRef();
     isStandalone = false;
@@ -337,7 +375,7 @@ public:
     return type && !std::strcmp(type,kPlatformTypeHWND)?kResultOk:kResultFalse;
   }
   tresult PLUGIN_API attached(void* parent,FIDString type) override {
-    if (!parent || owner.attached || isPlatformTypeSupported(type)!=kResultOk) return kResultFalse;
+    if (!parent || owner.editor || isPlatformTypeSupported(type)!=kResultOk) return kResultFalse;
     window=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_NOTIFY,0,0,
                            pixel::width*uiScale,pixel::height*uiScale,
                            static_cast<HWND>(parent),nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -347,12 +385,10 @@ public:
       window=nullptr;
       return kResultFalse;
     }
-    owner.attached=true;
+    owner.editor=this;
     owner.pulseBus=0;
     nextMeter={};
-    clickLevel=0;
-    if (!demo) begin(false);
-    publishClick();
+    restore();
     draw();
     SetTimer(window,1,20,nullptr);
     ShowWindow(window,SW_SHOWNA);
@@ -389,6 +425,26 @@ public:
     return kResultOk;
   }
 };
+
+tresult PLUGIN_API Analyzer::setState(IBStream* stream) {
+  int32 d[15]{}, n=0;
+  if (!stream || stream->read(d,sizeof d,&n)!=kResultOk || n!=sizeof d ||
+      d[0]!=0x31564242 || d[1]<40 || d[1]>240 || d[2]<1 || d[2]>5 ||
+      d[3]<-60 || d[3]>-6 || unsigned(d[4])>2 || d[5]<-1500 || d[5]>1500 ||
+      unsigned(d[6])>1 || d[7]<-60 || d[7]>-6 || d[8]<-1500 || d[8]>1500 ||
+      unsigned(d[9])>2 || unsigned(d[10])>13 || d[11]<-15 || d[11]>15 ||
+      unsigned(d[12])>255 || unsigned(d[13])>3 || unsigned(d[14])>1)
+    return kResultFalse;
+  settings={d[1],1,d[3],bv::Mode(d[4]),d[5],bool(d[6]),d[7],d[8],unsigned(d[9])};
+  settings.setGrid(d[2]);
+  settings.swingIndex=d[10];
+  settings.targetMs=d[11];
+  savedRhythm=bv::restoreRhythm(d[12]);
+  savedLevel=settings.mode==bv::Mode::Internal ? d[13] : 0;
+  savedAux=d[14];
+  if (editor) editor->restore();
+  return kResultOk;
+}
 
 IPlugView* Analyzer::createView(FIDString name) {
   return name && !std::strcmp(name,ViewType::kEditor)?new(std::nothrow) View(*this):nullptr;

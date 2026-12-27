@@ -31,6 +31,32 @@ struct TestView : bvui::PixelView {
   bool onExport(bv::ExportFormat fmt) override { ++exportCalls; lastExportFmt = fmt; return exportReturn; }
   void onOpenExports() override { ++folderCalls; }
 
+  void records() {
+    settings={120,4,-36,bv::Mode::Host};
+    sessionRate=8000;
+    begin(false);
+    float x[4000]={.6f};
+    float* p[]{x};
+    for (int loop=0;loop<2;++loop) {
+      for (int beat=0;beat<4;++beat)
+        input.process(sessionRate,p,1,4000,{double(beat),120,0,true});
+      collect();
+    }
+    const auto& s=makeExportSession("test","host");
+    CHECK(totalCount==8 && s.hits.size()==8 && s.hits.back().segment==2);
+    CHECK(bv::formatMarkdown(s).find("#2 / 4")!=std::string::npos);
+    settings.mode=bv::Mode::Internal;
+    begin(false);
+    for (int n=0;n<10001;++n) { input.process(sessionRate,p,1,1000); collect(); }
+    CHECK(recording.hits.size()==10001 && totalCount==10001 && !overflow);
+    auto before=settings;
+    settings.mode=bv::Mode::First;
+    settings.offset=79;
+    clickLevel=0;
+    lastRestart=false;
+    applyLiveSetting(before);
+    CHECK(lastRestart && makeExportSession("test","first").effectiveOffsetTenths==0);
+  }
   void test() {
     using namespace pixel;
     // 1. Studio Graphite palette & initial render
@@ -279,5 +305,6 @@ int main() {
   bv::Settings config;
   TestView view(stream, config);
   view.test();
+  view.records();
   std::puts("PASS pixels v2");
 }

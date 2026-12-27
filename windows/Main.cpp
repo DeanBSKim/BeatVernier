@@ -10,7 +10,7 @@
 #include "ui/PixelView.h"
 
 namespace {
-constexpr wchar_t title[] = L"BeatVernier 0.7.0";
+constexpr wchar_t title[] = L"BeatVernier 1.0.0-rc1";
 constexpr DWORD style = WS_OVERLAPPEDWINDOW;
 enum Command { Logs=1, Mark, Refresh, Small, Large, RefreshOutput, LowLatency, Fullscreen,
                Monitor=10, Click=20, Buffer=30, Panel=40, Scan=41,
@@ -129,7 +129,7 @@ class App final : private bvui::PixelView {
   void onLiveChange(bool audioRestartNeeded) override {
     if (capture.rhythm.exchange(rhythm)!=rhythm && startedLive)
       log.event("rhythm take=%u pattern=%u gap=%u beats_mask=%u",take,rhythm&7,(rhythm>>3)&1,rhythm>>4);
-    capture.division=settings.gridCode();
+    capture.division=settings.playbackCode();
     if (settings.mic) monitor = 0;
     if (settings.mode != bv::Mode::Internal) clickLevel = 0;
     syncUiState();
@@ -224,7 +224,7 @@ class App final : private bvui::PixelView {
     const char* name = (fmt == bv::ExportFormat::Csv) ? "csv" :
                        (fmt == bv::ExportFormat::Markdown) ? "md" :
                        (fmt == bv::ExportFormat::Text) ? "txt" : "ai_clipboard";
-    log.event("export format=%s ok=%d hits=%zu", name, int(ok), sessionHits.size());
+    log.event("export format=%s ok=%d hits=%zu", name, int(ok), recording.hits.size());
     return ok;
   }
   void onOpenExports() override {
@@ -414,7 +414,7 @@ class App final : private bvui::PixelView {
     soundMenu();
     constexpr float gains[]{0.f,.04f,.10f,.20f};
     bv::Playback sound = calibrating ? bv::Playback{} :
-      bv::Playback{settings.mic ? 0u : monitor,gains[clickLevel],settings.bpm,lowLatency,settings.gridCode(),lead};
+      bv::Playback{settings.mic ? 0u : monitor,gains[clickLevel],settings.bpm,lowLatency,settings.playbackCode(),lead};
     sound.rhythm=rhythm;
     if (calibrating && loopback) {
       sound={0,.12f,120};

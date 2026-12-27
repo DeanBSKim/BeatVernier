@@ -54,14 +54,14 @@ int main() {
     s.clickLevel = 1;
     s.rhythm = (10u << 4) | 8u; // 2+4 backbeat + GAP
     s.hits = {
-      {1000, -1, -2.0, 0.02}, // negative step -> bar 0, beat 4, off-beat
-      {2000,  0,  0.0, 0.25}, // beat 1 on-beat
-      {3000,  1,  4.0, 0.50}, // beat 1 off-beat
-      {4000,  2, -12.0, 0.75}, // beat 2 on-beat (rush)
-      {5000,  3, 14.0, 1.00}, // beat 2 off-beat (drag)
-      {6000,  4, 28.0, 1.25}, // beat 3 on-beat (alert >25)
-      {7000,  5, -30.0, 1.50}, // beat 3 off-beat (alert <-25)
-      {8000,  6,  8.0, 1.75}, // beat 4 on-beat
+      {-1, -2.0, 0.02}, // negative step -> bar 0, beat 4, off-beat
+      {0,  0.0, 0.25}, // beat 1 on-beat
+      {1,  4.0, 0.50}, // beat 1 off-beat
+      {2, -12.0, 0.75}, // beat 2 on-beat (rush)
+      {3, 14.0, 1.00}, // beat 2 off-beat (drag)
+      {4, 28.0, 1.25}, // beat 3 on-beat (alert >25)
+      {5, -30.0, 1.50}, // beat 3 off-beat (alert <-25)
+      {6,  8.0, 1.75}, // beat 4 on-beat
     };
     const auto st = computeStats(s);
     CHECK(st.count == 8);
@@ -130,7 +130,7 @@ int main() {
     big.settings.bpm = 120;
     big.settings.setGrid(1);
     for (int i = 0; i < 140; ++i) {
-      big.hits.push_back({i * 24000, i, (i % 5 - 2) * 3.0, i * 0.5});
+      big.hits.push_back({i, (i % 5 - 2) * 3.0, i * 0.5});
     }
     const std::string md = formatMarkdown(big);
     CHECK(contains(md, "마디별 요약"));
@@ -142,6 +142,12 @@ int main() {
     CHECK(contains(csv, "140,69.500,35,4,4,139,+6.00"));
   }
 
+  // Ties retain recording order, even when more than five values tie.
+  ExportSession tied;
+  for (int i=0;i<10;++i) tied.hits.push_back({i,i%2 ? -10. : 10.});
+  auto st=computeStats(tied);
+  CHECK(st.p90AbsMs==10 && st.medianMs==0 && st.worstIndices.size()==5);
+  for (unsigned i=0;i<5;++i) CHECK(st.worstIndices[i]==i);
   std::puts("PASS export");
   return 0;
 }

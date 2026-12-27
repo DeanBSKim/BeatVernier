@@ -29,8 +29,13 @@ struct Duplex {
 
   template<class List>
   void render(const List* in,List* out) {
+    // HAL output can be longer than the input, or have unused channels.
+    if (out) for (unsigned b=0;b<out->mNumberBuffers;++b) {
+      const auto& block=out->mBuffers[b];
+      if (block.mData) std::fill_n(static_cast<float*>(block.mData),block.mDataByteSize/sizeof(float),0.f);
+    }
     if (!in) return;
-    struct Channel { float* data; unsigned stride; };
+    struct Channel { float* data; unsigned stride, length; };
     Channel src[2]{}, dst[2]{};
     unsigned frames=~0u;
     auto map=[&](const List* list,Channel* pair) {
@@ -39,9 +44,9 @@ struct Duplex {
         const auto& block=list->mBuffers[b];
         unsigned stride=block.mNumberChannels;
         if (!stride || !block.mData) continue;
-        frames=std::min(frames,unsigned(block.mDataByteSize/sizeof(float)/stride));
+        if (list==in) frames=std::min(frames,unsigned(block.mDataByteSize/sizeof(float)/stride));
         for (unsigned i=0;i<stride && n<2;++i)
-          pair[n++]={static_cast<float*>(block.mData)+i,stride};
+          pair[n++]={static_cast<float*>(block.mData)+i,stride,unsigned(block.mDataByteSize/sizeof(float)/stride)};
       }
       return n;
     };
@@ -60,7 +65,8 @@ struct Duplex {
           if (monitor&(1u<<j)) mon+=data[j][i];
         }
         float y=std::clamp(.8f*mon+mixer.sample(),-.98f,.98f);
-        for (unsigned j=0;j<no;++j) dst[j].data[(start+i)*dst[j].stride]=y;
+        for (unsigned j=0;j<no;++j)
+          if (start+i<dst[j].length) dst[j].data[(start+i)*dst[j].stride]=y;
       }
       input.process(int(hz),channels,int(ni),int(size));
       start+=size;

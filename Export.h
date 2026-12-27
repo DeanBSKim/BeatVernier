@@ -11,7 +11,7 @@
 #include <vector>
 
 #ifndef BV_VERSION
-#define BV_VERSION "0.7.0"
+#define BV_VERSION "1.0.0-rc1"
 #endif
 
 namespace bv {
@@ -19,10 +19,10 @@ namespace bv {
 enum class ExportFormat : std::uint8_t { Csv, Markdown, Text, AiClipboard };
 
 struct ExportHit {
-  std::int64_t sample = 0;
   std::int64_t step = 0;
   double deltaMs = 0.0;
   double timeSec = 0.0;
+  unsigned segment=1;
 };
 
 struct ExportSession {
@@ -119,10 +119,10 @@ inline std::string csvCell(const std::string& raw) {
   return out;
 }
 
-inline void appendCsvRow(std::string& out, const std::vector<std::string>& cols) {
-  for (std::size_t i = 0; i < cols.size(); ++i) {
-    if (i) out.push_back(',');
-    out += csvCell(cols[i]);
+inline void appendCsvRow(std::string& out, std::initializer_list<std::string> cols) {
+  for (auto it=cols.begin();it!=cols.end();++it) {
+    if (it!=cols.begin()) out.push_back(',');
+    out += csvCell(*it);
   }
   out += "\r\n";
 }
@@ -252,20 +252,24 @@ inline ExportStats computeStats(const ExportSession& s) {
   std::array<double, 4> bSum{}, bSq{};
   double onSum = 0.0, onSq = 0.0, offSum = 0.0, offSq = 0.0;
   std::vector<double> vals;
-  std::vector<double> absVals;
   vals.reserve(s.hits.size());
-  absVals.reserve(s.hits.size());
   st.minMs = s.hits[0].deltaMs;
   st.maxMs = s.hits[0].deltaMs;
 
-  std::vector<std::size_t> indices(s.hits.size());
+  st.worstIndices.reserve(5);
   for (std::size_t i = 0; i < s.hits.size(); ++i) {
-    indices[i] = i;
     const auto& h = s.hits[i];
     const double d = h.deltaMs;
     const double ad = std::abs(d);
     vals.push_back(d);
-    absVals.push_back(ad);
+    // Keep the five largest errors in time order for ties.
+    auto& top=st.worstIndices;
+    if (top.size()<5 || ad>std::abs(s.hits[top.back()].deltaMs)) {
+      if (top.size()==5) top.pop_back();
+      auto pos=top.begin();
+      while (pos!=top.end() && std::abs(s.hits[*pos].deltaMs)>=ad) ++pos;
+      top.insert(pos,i);
+    }
     sum += d;
     sumSq += d * d;
     st.minMs = std::min(st.minMs, d);
@@ -302,11 +306,13 @@ inline ExportStats computeStats(const ExportSession& s) {
   }
 
   detail::computeMeanSd(sum, sumSq, n, st.avgMs, st.sdMs);
-  std::sort(vals.begin(), vals.end());
-  st.medianMs = (n % 2 == 1) ? vals[n / 2] : 0.5 * (vals[n / 2 - 1] + vals[n / 2]);
-  std::sort(absVals.begin(), absVals.end());
-  const std::size_t p90Idx = std::min(absVals.size() - 1, static_cast<std::size_t>(std::ceil(0.9 * n) - 1));
-  st.p90AbsMs = absVals[p90Idx];
+  auto mid=vals.begin()+n/2;
+  std::nth_element(vals.begin(),mid,vals.end());
+  st.medianMs=n%2 ? *mid : (*mid + *std::max_element(vals.begin(),mid))*.5;
+  for (double& d:vals) d=std::abs(d);
+  auto p90=vals.end()-1-n/10;
+  std::nth_element(vals.begin(),p90,vals.end());
+  st.p90AbsMs=*p90;
 
   for (int b = 0; b < 4; ++b)
     detail::computeMeanSd(bSum[b], bSq[b], st.beatCount[b], st.beatAvg[b], st.beatSd[b]);
@@ -332,11 +338,6 @@ inline ExportStats computeStats(const ExportSession& s) {
     st.driftMs = st.secondAvg - st.firstAvg;
   }
 
-  std::sort(indices.begin(), indices.end(), [&](std::size_t a, std::size_t b) {
-    return std::abs(s.hits[a].deltaMs) > std::abs(s.hits[b].deltaMs);
-  });
-  const std::size_t topN = std::min<std::size_t>(5, indices.size());
-  st.worstIndices.assign(indices.begin(), indices.begin() + topN);
   return st;
 }
 
@@ -352,6 +353,8 @@ inline std::string formatCsv(const ExportSession& s) {
   if (!s.timestamp.empty()) detail::appendCsvRow(out, {ko ? "일시" : "timestamp", s.timestamp});
   if (!s.hostLabel.empty()) detail::appendCsvRow(out, {ko ? "환경" : "host", s.hostLabel});
   detail::appendCsvRow(out, {ko ? "기준 모드" : "mode", modeSummary(s.settings.mode, ko)});
+  detail::appendCsvRow(out, {"target_ms", std::to_string(s.settings.targetMs)});
+  detail::appendCsvRow(out, {"swing_ratio", s.settings.swingIndex ? std::to_string(s.settings.swingIndex+54)+"%" : "2:1"});
   detail::appendCsvRow(out, {"BPM", detail::fmt("%.1f", bpm)});
   detail::appendCsvRow(out, {ko ? "채점 박자" : "grid", s.settings.gridName()});
   detail::appendCsvRow(out, {ko ? "리듬 패턴" : "rhythm", rhythmSummary(s.rhythm, ko)});
@@ -401,7 +404,7 @@ inline std::string formatCsv(const ExportSession& s) {
     ko ? "위치" : "slot",
     ko ? "스텝" : "step",
     ko ? "오차(ms)" : "delta_ms",
-    ko ? "판정" : "verdict"
+    ko ? "판정" : "verdict", "segment"
   });
   for (std::size_t i = 0; i < s.hits.size(); ++i) {
     const auto& h = s.hits[i];
@@ -416,10 +419,31 @@ inline std::string formatCsv(const ExportSession& s) {
       slotLabel(s.settings, h.step),
       std::to_string(h.step),
       detail::fmt("%+.2f", h.deltaMs),
-      verdictLabel(h.deltaMs, ko)
+      verdictLabel(h.deltaMs, ko), std::to_string(h.segment)
     });
   }
   return out;
+}
+
+inline std::string segmentReport(const ExportSession& s) {
+  std::string out=detail::fmt("Target %+d ms / Swing %s\n\n",s.settings.targetMs,
+    s.settings.swingIndex ? (std::to_string(s.settings.swingIndex+54)+"%").c_str() : "2:1");
+  if (s.hits.empty() || s.hits.back().segment==1) return out;
+  out+=s.korean ? "DAW 구간별 결과 (구간, 타점, 평균 오차, SD, 정박률)\n\n" :
+                  "DAW segments (segment, hits, mean error, SD, pocket)\n\n";
+  for (size_t i=0;i<s.hits.size();) {
+    const unsigned id=s.hits[i].segment;
+    double sum=0,sq=0,avg,sd;
+    int n=0,good=0;
+    while (i<s.hits.size() && s.hits[i].segment==id) {
+      const double d=s.hits[i++].deltaMs;
+      sum+=d; sq+=d*d; ++n;
+      if (std::abs(d)<=10) ++good;
+    }
+    detail::computeMeanSd(sum,sq,n,avg,sd);
+    out+=detail::fmt("- #%u / %d / %+.2f ms / %.2f ms / %.1f%%\n",id,n,avg,sd,detail::pct(good,n));
+  }
+  return out+"\n";
 }
 
 inline std::string formatMarkdown(const ExportSession& s, bool withAiPrompt = true) {
@@ -449,6 +473,7 @@ inline std::string formatMarkdown(const ExportSession& s, bool withAiPrompt = tr
   if (s.overflow) out += ko ? " · (주의: 타점 버퍼 초과)" : " · (Warning: hit buffer overflow)";
   out += "\n\n";
 
+  out+=segmentReport(s);
   if (st.count == 0) {
     out += ko ? "> 기록된 타점이 없습니다.\n" : "> No scored hits recorded.\n";
     return out;
@@ -548,10 +573,11 @@ inline std::string formatMarkdown(const ExportSession& s, bool withAiPrompt = tr
               : "| Bar | Hits | Mean | SD |\n|---:|---:|---:|---:|\n";
     std::size_t pos = 0;
     while (pos < s.hits.size()) {
+      const auto start=pos;
       const std::int64_t curBar = detail::floorDiv(detail::floorDiv(s.hits[pos].step, div), 4) + 1;
       double bSum = 0.0, bSq = 0.0;
       int bN = 0;
-      while (pos < s.hits.size() && detail::floorDiv(detail::floorDiv(s.hits[pos].step, div), 4) + 1 == curBar) {
+      while (pos < s.hits.size() && s.hits[pos].segment == s.hits[start].segment && detail::floorDiv(detail::floorDiv(s.hits[pos].step, div), 4) + 1 == curBar) {
         const double d = s.hits[pos].deltaMs;
         bSum += d;
         bSq += d * d;
@@ -621,6 +647,7 @@ inline std::string formatText(const ExportSession& s) {
                      s.settings.gateDb, s.effectiveOffsetTenths / 10.0);
   out += "========================================\n\n";
 
+  out+=segmentReport(s);
   if (st.count == 0) {
     out += ko ? "기록된 타점이 없습니다.\n" : "No scored hits recorded.\n";
     return out;

@@ -81,7 +81,7 @@ class PixelView : public Editor {
     c.text(46, 14, "BEAT", Bright, 2);
     c.text(94, 14, "VERNIER", Pocket, 2);
 
-    if (pluginClick) c.text(47,30,"VST3 0.7.0",Muted,1);
+    if (pluginClick) c.text(47,30,"VST3 1.0.0-rc1",Muted,1);
 
     // Quiet hardware/status pill (clickable -> Setup)
     const char* pill = demo ? s(Str::DemoBadge) :
@@ -141,6 +141,11 @@ class PixelView : public Editor {
     c.text(24, sy+13, s(Str::RushArrow), Rush, 1);
     c.right(sx+sw-12, sy+18, s(Str::DragArrow), Drag, 1);
 
+    if (settings.targetMs && !calibrating && !demo) {
+      char goal[24];
+      std::snprintf(goal,sizeof goal,"TARGET %+d MS",settings.targetMs);
+      c.center(173,sy+18,goal,Pocket,1);
+    }
     // Single integrated hero readout
     char buf[64];
     const bool hideLive = running && blindMode && !demo && !calibrating;
@@ -459,8 +464,16 @@ class PixelView : public Editor {
     if (setupTab==3) {
       c.text(256,108,s(Str::ClickPattern),Muted,1);
       if (rhythm>>4) c.right(622,114,s(Str::BeatsAbove),Pocket,1);
-      const char* labels[]{s(Str::FollowGrid),"1/4","1/8","1/16","1/8T",s(Str::SwingLabel)};
+      const char* labels[]{s(Str::FollowGrid),"1/4","1/8","1/16","1/8T","SWING"};
       for (unsigned i=0;i<6;++i) pillOption(patterns[i],labels[i],!(rhythm>>4) && (rhythm&7)==patternCodes[i],!calibrating);
+      std::snprintf(buf,sizeof buf,"SWING %d%%",settings.swingIndex+54);
+      pillOption(swingAdjust,settings.swingIndex ? buf : "SWING 2:1",settings.swingIndex!=0,!calibrating);
+      std::snprintf(buf,sizeof buf,"TARGET %+d MS",settings.targetMs);
+      pillOption(targetAdjust,buf,settings.targetMs!=0,!calibrating);
+      for (auto box : {swingAdjust,targetAdjust}) {
+        c.center(box.L+14,box.MH(),"-",Bright,1);
+        c.center(box.R-14,box.MH(),"+",Bright,1);
+      }
       pillOption(gapBtn,s(Str::GapBtn),rhythm&8,!calibrating);
       const unsigned selMask = rhythm >> 4;
       pillOption(beatPresets[0], s(Str::Backbeat24), selMask == 10u, !calibrating);

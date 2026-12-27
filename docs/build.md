@@ -84,3 +84,5 @@ ctest --test-dir build/pixel -V
 
 - 픽셀 크기는 빌드할 때 `-DBV_SCALE=1`부터 `-DBV_SCALE=6`까지 정수로 지정한다. 기본 1배는 640×360, 2배는 1280×720이다. 실행 중 크기 조절은 지원하지 않는다.
 - 기존 NanoVG UI는 별도 빌드 디렉터리에서 `-DBV_PIXEL=OFF`를 지정한다. 이때만 독립 앱과 CLAP 파일 옆에 각자의 `.resources` 폴더를 유지한다.
+
+MinGW GCC의 MinSizeRel 빌드는 ld.lld가 있으면 동일 코드 병합을 사용합니다. 이번 RC는 GCC 14와 LLD 19로 검증했습니다. 다른 링커를 사용하려면 CMake 구성 시 `-DBV_LLD=OFF`를 지정합니다.

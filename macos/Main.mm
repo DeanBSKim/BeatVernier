@@ -46,9 +46,9 @@ struct App : bvui::PixelView {
     df.dateFormat=@"yyyy-MM-dd HH:mm:ss";
     NSDate* now=[NSDate date];
     std::string stamp=[[df stringFromDate:now] UTF8String];
-    df.dateFormat=@"yyyyMMdd-HHmmss";
+    df.dateFormat=@"yyyyMMdd-HHmmss-SSS";
     std::string fileStamp=[[df stringFromDate:now] UTF8String];
-    auto session=makeExportSession(stamp,"macOS CoreAudio");
+    const auto& session=makeExportSession(stamp,"macOS CoreAudio");
     std::string body=bv::formatExport(session,fmt);
     if (body.empty()) return false;
     if (fmt==bv::ExportFormat::AiClipboard) {
@@ -144,7 +144,7 @@ struct App : bvui::PixelView {
     constexpr float gains[]{0,.04f,.10f,.20f};
     lead=countIn && !calibrating && settings.mode==bv::Mode::Internal;
     bv::Playback sound{settings.mic || calibrating ? 0u : monitorMask,calibrating ? 0 : gains[clickLevel],
-                       settings.bpm,true,settings.gridCode(),lead};
+                       settings.bpm,true,settings.playbackCode(),lead};
     sound.rhythm=rhythm;
     if (calibrating && loopback) sound={0,.12f,120};
     AudioObjectPropertyAddress addr{kAudioDevicePropertyStreams,kAudioObjectPropertyScopeOutput,0};
@@ -161,7 +161,7 @@ struct App : bvui::PixelView {
     setStatusText("COREAUDIO");
   }
   void onLiveChange(bool restart) override {
-    audio.division=settings.gridCode();
+    audio.division=settings.playbackCode();
     audio.rhythm=rhythm;
     if (restart && callback && !calibrating) {
       bool countIn=countdown>0;
@@ -266,7 +266,7 @@ int main() {
       styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable|NSWindowStyleMaskMiniaturizable
       backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed=NO;
-    window.title=@"BeatVernier 0.7.0";
+    window.title=@"BeatVernier 1.0.0-rc1";
     window.contentMinSize=NSMakeSize(640,360);
     BeatView* view=[[BeatView alloc] initWithFrame:window.contentView.bounds];
     window.contentView=view;

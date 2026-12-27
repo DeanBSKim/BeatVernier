@@ -32,8 +32,8 @@ inline void exportTimestamps(std::string& display, std::string& fileStamp) {
   char d[32]{}, f[32]{};
   std::snprintf(d, sizeof d, "%04u-%02u-%02u %02u:%02u:%02u",
                 t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-  std::snprintf(f, sizeof f, "%04u%02u%02u-%02u%02u%02u",
-                t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+  std::snprintf(f, sizeof f, "%04u%02u%02u-%02u%02u%02u-%03u",
+                t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
   display = d;
   fileStamp = f;
 }

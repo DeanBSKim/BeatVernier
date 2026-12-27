@@ -63,6 +63,7 @@ constexpr Box loopBtn{443,304,622,332};
 constexpr Box patterns[]{{256,124,374,152},{380,124,498,152},{504,124,622,152},
                          {256,158,374,186},{380,158,498,186},{504,158,622,186}};
 constexpr Box routeMain{256,306,435,334}, routeAux{443,306,622,334};
+constexpr Box swingAdjust{256,187,435,209}, targetAdjust{443,187,622,209};
 constexpr Box gapBtn{256,210,622,238};
 constexpr Box beatPresets[3]{{256, 248, 374, 276}, {380, 248, 498, 276}, {504, 248, 622, 276}};
 // Tab 0: Audio
@@ -181,7 +182,8 @@ protected:
   double totalSum = 0, totalSumSq = 0;
   std::array<double, 4> beatSum{};
   std::array<int, 4> beatCount{};
-  std::vector<bv::ExportHit> sessionHits;
+  bv::ExportSession recording;
+  unsigned segmentNumber=1;
   int sessionRate = 0;
   bool exportSupported = false;
   bool exportHasFolder = false;
@@ -195,7 +197,8 @@ protected:
     beatSum.fill(0);
     beatCount.fill(0);
     hitStep.fill(0);
-    sessionHits.clear();
+    recording.hits.clear();
+    segmentNumber=1;
     exportNotice = 0;
 #endif
   }
@@ -338,20 +341,19 @@ protected:
   virtual bool onExport(bv::ExportFormat) { return false; }
   virtual void onOpenExports() {}
 
-  bv::ExportSession makeExportSession(const std::string& timestamp, const std::string& hostLabel) const {
-    bv::ExportSession s;
+  const bv::ExportSession& makeExportSession(const std::string& timestamp, const std::string& hostLabel) {
+    auto& s=recording;
     s.timestamp = timestamp;
     s.hostLabel = hostLabel;
     s.korean = (lang == Lang::Ko);
     s.settings = settings;
     s.rhythm = rhythm;
     s.clickLevel = clickLevel;
-    s.effectiveOffsetTenths = effectiveDelay();
+    s.effectiveOffsetTenths = settings.mode==Mode::First ? 0 : effectiveDelay();
     s.sampleRate = sessionRate;
     s.actualBpm = (settings.mode == Mode::Host && display.value > 0) ? (display.value / 10.0) : double(settings.bpm);
     s.blindMode = blindMode;
     s.overflow = overflow;
-    s.hits = sessionHits;
     return s;
   }
 
@@ -374,7 +376,9 @@ protected:
       onHit(hit);
       if (hit.newSegment) {
         count = 0;
-        resetSessionStats();
+#ifdef BV_PIXEL
+        if (!recording.hits.empty()) ++segmentNumber;
+#endif
       }
       if (hit.reference) {
         referenced = true;
@@ -391,13 +395,13 @@ protected:
         totalSumSq += hit.deltaMs * hit.deltaMs;
         if (std::abs(hit.deltaMs) <= 10.0) ++totalGood;
         const int div = std::max(1, settings.division);
-        const int q = int(((hit.step / div) % 4 + 4) % 4);
+        const int q = bv::detail::floorMod(bv::detail::floorDiv(hit.step,div),4);
         beatSum[q] += hit.deltaMs;
         ++beatCount[q];
-        if (sessionHits.size() < 10000) {
+        if (exportSupported) {
           const double sec = sessionRate > 0 ? double(hit.sample) / sessionRate
             : std::chrono::duration<double>(Clock::now() - started).count();
-          sessionHits.push_back({hit.sample, hit.step, hit.deltaMs, std::max(0.0, sec)});
+          recording.hits.push_back({hit.step, hit.deltaMs, std::max(0.0, sec),segmentNumber});
         }
 #endif
         count = std::min(9, count+1);
@@ -467,14 +471,14 @@ protected:
     const bool modeChanged = before.mode != settings.mode;
     const bool gridChanged = before.gridCode() != settings.gridCode();
     const bool killMonitor = !before.mic && settings.mic && monitorMask != 0;
-    const bool killClick = modeChanged && settings.mode != Mode::Internal && clickLevel > 0;
     if (settings.mic) monitorMask = 0;
     if (settings.mode != Mode::Internal) clickLevel = 0;
     if (bpmChanged || modeChanged || gridChanged || before.analysis!=settings.analysis ||
-        before.offset!=settings.offset || before.autoDelay!=settings.autoDelay) resetResults();
+        before.offset!=settings.offset || before.autoDelay!=settings.autoDelay ||
+        before.targetMs!=settings.targetMs || before.swingIndex!=settings.swingIndex) resetResults();
     else dirty = true;
     if (running && !demo && !calibrating) {
-      const bool restartAudio = isStandalone && (killMonitor || killClick || bpmChanged || (modeChanged && clickLevel>0));
+      const bool restartAudio = isStandalone && (killMonitor || bpmChanged || modeChanged);
       if (restartAudio) {
         onLiveChange(true);
       } else {
@@ -505,6 +509,20 @@ protected:
     if ((isStandalone || pluginClick) && tabRhythm.Contains(x,y)) { setupTab=3; dirty=true; return; }
     if (setupTab==3) {
       if (calibrating) return;
+      if (swingAdjust.Contains(x,y) || targetAdjust.Contains(x,y)) {
+        const auto before=settings;
+        if (swingAdjust.Contains(x,y)) {
+          if (x<swingAdjust.L+28) settings.swingIndex=(settings.swingIndex+13)%14;
+          else if (x>=swingAdjust.R-28) settings.swingIndex=(settings.swingIndex+1)%14;
+          else settings.swingIndex=0;
+        } else {
+          const int step=shift ? 5 : 1;
+          settings.targetMs=std::clamp(x<targetAdjust.L+28 ? settings.targetMs-step :
+            x>=targetAdjust.R-28 ? settings.targetMs+step : 0,-15,15);
+        }
+        if (before!=settings) applyLiveSetting(before);
+        return;
+      }
       for (unsigned i=0;i<6;++i) if (patterns[i].Contains(x,y)) rhythm=(rhythm&8)|patternCodes[i];
       if (gapBtn.Contains(x,y)) rhythm^=8;
       if (beatPresets[0].Contains(x, y)) {

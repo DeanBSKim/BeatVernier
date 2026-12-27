@@ -1,4 +1,4 @@
-BeatVernier Click 0.7.0 | Windows x64 REAPER 테스트판
+BeatVernier Click 1.0.0-rc1 | Windows x64 REAPER 테스트판
 
 1. REAPER를 종료하고 압축을 푼 뒤 Install-VST3.cmd를 실행합니다.
    기존 BeatVernier는 유지됩니다. BeatVernierClick.vst3가 별도로 설치됩니다.
@@ -7,7 +7,7 @@ BeatVernier Click 0.7.0 | Windows x64 REAPER 테스트판
 3. 빈 베이스 트랙의 일반 FX에서 BeatVernier Click을 검색하세요.
    기존 BeatVernier 대신 이름에 Click이 있는 플러그인을 선택합니다.
 4. Track Record Arm, Record Monitoring을 켜고 FX를 활성화합니다.
-   볼륨을 낮춘 뒤 VST3 0.7.0 표시를 확인하고 하단 + CLICK을 누릅니다.
+   볼륨을 낮춘 뒤 VST3 1.0.0-rc1 표시를 확인하고 하단 + CLICK을 누릅니다.
    REAPER는 정지해도 됩니다. 플러그인 창은 열어 두세요.
 5. MAIN OUT이 박마다 깜빡이면 클릭 신호를 트랙의 메인 출력으로 보낸 것입니다.
    안 들리면 플러그인의 Wet을 100%로, 설정 → RHYTHM은 MAIN MIX로 설정하세요.
@@ -22,6 +22,14 @@ BeatVernier Click 0.7.0 | Windows x64 REAPER 테스트판
 - 선택한 박을 다시 누르면 해제됩니다. 모두 해제하면 이전 클릭 패턴으로 돌아갑니다.
 - 상단 선택은 클릭만 바꿉니다. 카운트인은 네 박 모두 울리고 GAP은 매 네 번째 마디를 쉽니다.
 - 하단 박자 버튼은 1/4 → 1/8 → 1/16 → 1/8T → SWING 순으로 판정 기준을 바꿉니다.
-  1/8T는 한 박을 셋으로 나눕니다. SWING은 각 박의 시작과 2/3 지점에서 판정합니다.
+  1/8T는 한 박을 셋으로 나눕니다. SWING 기본값은 각 박의 시작과 2/3 지점에서 판정합니다.
 - 설정 → RHYTHM에서 클릭 패턴을 고르면 상단 선택이 풀립니다. FOLLOW GRID는 판정 기준을 따릅니다.
 상단 박 선택으로 자체 클릭을 켜면 내부 템포로 전환됩니다. REAPER의 메트로놈 설정은 유지됩니다.
+
+1.0 RC1 연습 설정과 기록
+
+1. 하단에서 SWING을 선택하고 설정 → 리듬에서 SWING의 −와 +로 55~67%를 고릅니다. 가운데를 누르면 정확한 2:1로 돌아갑니다. 120 BPM에서 60%는 박 시작 후 300ms, 2:1은 약 333ms입니다. 클릭 패턴도 판정을 따라가게 하려면 상단 박 선택을 해제하고 FOLLOW GRID를 고릅니다.
+2. TARGET은 −15~+15ms입니다. 양수면 늦게, 음수면 일찍 치는 연습입니다. Shift를 누르면 5ms씩 바뀌고 가운데를 누르면 0으로 돌아갑니다. 클릭과 장치 보정은 유지됩니다. +10ms에서 10ms 늦게 친 음은 0ms로 표시됩니다. 첫 음 기준 모드는 첫 음을 기준점으로 두고 다음 음부터 목표를 적용합니다.
+3. 목표나 스윙을 바꾸면 이전 채점이 초기화됩니다. 변경 전 옵션 → 리포트에서 CSV를 저장하세요. Windows는 %LOCALAPPDATA%\BeatVernier\Exports, Mac은 ~/Library/Logs/BeatVernier/Exports에 저장합니다.
+4. DAW 모드에서 루프 복귀, 위치 이동, 정지 후 재생은 새 구간으로 기록됩니다. 같은 연습 안에서는 전체 타점을 유지합니다. 시간은 구간 시작 기준이며 CSV의 segment로 구별합니다. MD와 TXT에는 여러 구간의 평균·흔들림·정박률이 함께 나옵니다.
+5. trends.html을 브라우저에서 열고 저장한 CSV 여러 개를 선택합니다. BPM·판정 간격·스윙·목표별로 세션과 주간 통계를 봅니다. 같은 연습을 여러 번 저장했다면 한 파일만 고릅니다. 파일은 외부로 전송되지 않습니다.

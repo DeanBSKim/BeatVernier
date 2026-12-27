@@ -35,7 +35,7 @@ struct Playback {
   int clickDivision(int scoring) const {
     if (rhythm>>4) return 1;
     constexpr int codes[]{0,1,2,4,1,1,3,Settings::swingCode};
-    return (rhythm&7) ? codes[rhythm&7] : scoring;
+    return (rhythm&7) ? (codes[rhythm&7] | (scoring & ~7)) : scoring;
   }
   bool enabled() const { return monitor || click > 0; }
 };
@@ -55,7 +55,8 @@ class Mixer {
   void setClickGrid(int code) {
     clickCode=code;
     Settings s{config.bpm};
-    s.setGrid(code);
+    s.swingIndex=code>>3;
+    s.setGrid(code&7);
     config.division=s.division;
     grid=Grid(int(outputRate),s);
   }
@@ -161,7 +162,7 @@ public:
   void updateGrid(int division,unsigned rhythm) {
     config.rhythm=rhythm;
     const int code=config.clickDivision(division);
-    if (code==clickCode || code<1 || code>Settings::swingCode) return;
+    if (code==clickCode || (code&7)<1 || (code&7)>Settings::swingCode) return;
     setClickGrid(code);
     const int div=config.division;
     step=frame ? grid.stepAt(frame-1)+1 : 0;
