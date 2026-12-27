@@ -1,0 +1,20 @@
+name: macOS standalone
+on: [workflow_dispatch, pull_request, push]
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash macos/build.command
+      - name: Test timing and audio routing
+        run: |
+          for t in timing playback duplex pixels; do
+            clang++ -O2 -std=c++20 -I. -DBV_PIXEL tests/$t.cpp -o build/mac/$t
+            build/mac/$t
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BeatVernier-universal
+          path: build/mac/BeatVernier-macOS.zip
