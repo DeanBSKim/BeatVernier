@@ -15,13 +15,21 @@ struct TestView : bvui::PixelView {
   void onChooseDriver() override { ++driverRequests; }
   bool liveCalled = false;
   bool lastRestart = false;
+  int exportCalls = 0;
+  int folderCalls = 0;
+  bv::ExportFormat lastExportFmt = bv::ExportFormat::Csv;
+  bool exportReturn = true;
   TestView(bv::Input& stream, bv::Settings& config) : PixelView(stream, config) {
     isStandalone = true;
+    exportSupported = true;
+    exportHasFolder = true;
     usingAsio = true;
     asioDelayTenths = 79;
     setStatusText("ASIO 64");
   }
   void onLiveChange(bool restart) override { liveCalled = true; lastRestart = restart; }
+  bool onExport(bv::ExportFormat fmt) override { ++exportCalls; lastExportFmt = fmt; return exportReturn; }
+  void onOpenExports() override { ++folderCalls; }
 
   void test() {
     using namespace pixel;
@@ -232,8 +240,29 @@ struct TestView : bvui::PixelView {
     draw();
     click(bvui::button.MW(), bvui::button.MH(), false, false);
     CHECK(!running && reportOpen);
+    exportCalls = folderCalls = 0;
+    exportReturn = true;
+    click(bvui::reportCsv.MW(), bvui::reportCsv.MH(), false, false);
+    CHECK(exportCalls == 1 && lastExportFmt == bv::ExportFormat::Csv && exportNotice == 1);
     draw();
     CHECK(*std::max_element(canvas.pixels.begin(), canvas.pixels.end()) < palette.size());
+    click(bvui::reportMd.MW(), bvui::reportMd.MH(), false, false);
+    CHECK(exportCalls == 2 && lastExportFmt == bv::ExportFormat::Markdown && exportNotice == 2);
+    click(bvui::reportTxt.MW(), bvui::reportTxt.MH(), false, false);
+    CHECK(exportCalls == 3 && lastExportFmt == bv::ExportFormat::Text && exportNotice == 3);
+    click(bvui::reportCopyAi.MW(), bvui::reportCopyAi.MH(), false, false);
+    CHECK(exportCalls == 4 && lastExportFmt == bv::ExportFormat::AiClipboard && exportNotice == 4);
+    lang = bvui::Lang::Ko;
+    draw();
+    CHECK(*std::max_element(canvas.pixels.begin(), canvas.pixels.end()) < palette.size());
+    exportReturn = false;
+    click(bvui::reportCsv.MW(), bvui::reportCsv.MH(), false, false);
+    CHECK(exportNotice == -1);
+    draw();
+    CHECK(*std::max_element(canvas.pixels.begin(), canvas.pixels.end()) < palette.size());
+    click(bvui::reportOpenDir.MW(), bvui::reportOpenDir.MH(), false, false);
+    CHECK(folderCalls == 1);
+    lang = bvui::Lang::En;
     CHECK(closeOverlays() && !reportOpen);
 
     // 9. Clip/bounds safety

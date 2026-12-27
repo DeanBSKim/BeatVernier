@@ -8,6 +8,7 @@
 #include <cstring>
 
 #ifdef BV_PIXEL
+#include "../Export.h"
 #include "Strings.h"
 #endif
 
@@ -99,6 +100,11 @@ constexpr Box toolLogsBtn{443, 262, 622, 290};
 constexpr Box reportBox{76, 58, 564, 302};
 constexpr Box reportClose{528, 64, 556, 84};
 constexpr Box reportRetry{438, 266, 552, 294};
+constexpr Box reportOpenDir{450, 64, 522, 84};
+constexpr Box reportCsv{88, 266, 146, 294};
+constexpr Box reportMd{152, 266, 210, 294};
+constexpr Box reportTxt{216, 266, 274, 294};
+constexpr Box reportCopyAi{280, 266, 396, 294};
 #else
 using Box = IRECT;
 constexpr int stepWidth = 40;
@@ -175,6 +181,11 @@ protected:
   double totalSum = 0, totalSumSq = 0;
   std::array<double, 4> beatSum{};
   std::array<int, 4> beatCount{};
+  std::vector<bv::ExportHit> sessionHits;
+  int sessionRate = 0;
+  bool exportSupported = false;
+  bool exportHasFolder = false;
+  int exportNotice = 0; // 0=none, 1=csv, 2=md, 3=txt, 4=ai copied, -1=fail
 #endif
 
   void resetSessionStats() {
@@ -184,6 +195,8 @@ protected:
     beatSum.fill(0);
     beatCount.fill(0);
     hitStep.fill(0);
+    sessionHits.clear();
+    exportNotice = 0;
 #endif
   }
 
@@ -322,6 +335,25 @@ protected:
   virtual void onMark() {}
   virtual void onOpenLogs() {}
   virtual void onLangChanged() {}
+  virtual bool onExport(bv::ExportFormat) { return false; }
+  virtual void onOpenExports() {}
+
+  bv::ExportSession makeExportSession(const std::string& timestamp, const std::string& hostLabel) const {
+    bv::ExportSession s;
+    s.timestamp = timestamp;
+    s.hostLabel = hostLabel;
+    s.korean = (lang == Lang::Ko);
+    s.settings = settings;
+    s.rhythm = rhythm;
+    s.clickLevel = clickLevel;
+    s.effectiveOffsetTenths = effectiveDelay();
+    s.sampleRate = sessionRate;
+    s.actualBpm = (settings.mode == Mode::Host && display.value > 0) ? (display.value / 10.0) : double(settings.bpm);
+    s.blindMode = blindMode;
+    s.overflow = overflow;
+    s.hits = sessionHits;
+    return s;
+  }
 
   void setStatusText(const char* text) {
     if (!text) return;
@@ -362,6 +394,11 @@ protected:
         const int q = int(((hit.step / div) % 4 + 4) % 4);
         beatSum[q] += hit.deltaMs;
         ++beatCount[q];
+        if (sessionHits.size() < 10000) {
+          const double sec = sessionRate > 0 ? double(hit.sample) / sessionRate
+            : std::chrono::duration<double>(Clock::now() - started).count();
+          sessionHits.push_back({hit.sample, hit.step, hit.deltaMs, std::max(0.0, sec)});
+        }
 #endif
         count = std::min(9, count+1);
       }
@@ -580,6 +617,22 @@ protected:
       } else if (reportRetry.Contains(x, y)) {
         reportOpen = false;
         begin(false);
+      } else if (exportHasFolder && reportOpenDir.Contains(x, y)) {
+        onOpenExports();
+      } else if (exportSupported && totalCount > 0) {
+        if (reportCsv.Contains(x, y)) {
+          exportNotice = onExport(bv::ExportFormat::Csv) ? 1 : -1;
+          dirty = true;
+        } else if (reportMd.Contains(x, y)) {
+          exportNotice = onExport(bv::ExportFormat::Markdown) ? 2 : -1;
+          dirty = true;
+        } else if (reportTxt.Contains(x, y)) {
+          exportNotice = onExport(bv::ExportFormat::Text) ? 3 : -1;
+          dirty = true;
+        } else if (reportCopyAi.Contains(x, y)) {
+          exportNotice = onExport(bv::ExportFormat::AiClipboard) ? 4 : -1;
+          dirty = true;
+        }
       }
       return;
     }
@@ -622,7 +675,7 @@ protected:
         if (optReport.Contains(x, y)) {
           optionsOpen = false;
           if (demo) smooth = !smooth;
-          else if (totalCount > 0) reportOpen = true;
+          else if (totalCount > 0) { exportNotice = 0; reportOpen = true; }
           dirty = true;
           return;
         }
@@ -679,7 +732,7 @@ protected:
         collect();
         meter = 0;
         running = calibrating = false;
-        if (showReport && totalCount >= 2) reportOpen = true;
+        if (showReport && totalCount >= 2) { exportNotice = 0; reportOpen = true; }
       } else {
         begin(false);
       }

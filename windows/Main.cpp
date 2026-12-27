@@ -2,6 +2,7 @@
 #include "Bitmap.h"
 #include "AudioChoice.h"
 #include "Diagnostics.h"
+#include "ExportHost.h"
 #include <windowsx.h>
 #include <chrono>
 #include <cwchar>
@@ -12,14 +13,17 @@ namespace {
 constexpr wchar_t title[] = L"BeatVernier 0.7.0";
 constexpr DWORD style = WS_OVERLAPPEDWINDOW;
 enum Command { Logs=1, Mark, Refresh, Small, Large, RefreshOutput, LowLatency, Fullscreen,
-               Monitor=10, Click=20, Buffer=30, Panel=40, Scan=41, Default=100, OutputDefault=400, Driver=700, Route=1000 };
+               Monitor=10, Click=20, Buffer=30, Panel=40, Scan=41,
+               ExportCsv=50, ExportMd=51, ExportTxt=52, ExportAi=53, ExportDir=54,
+               Default=100, OutputDefault=400, Driver=700, Route=1000 };
 constexpr UINT timer = 1;
 
 class App final : private bvui::PixelView {
   HWND window{};
   HMENU menu = CreateMenu(), sources = CreatePopupMenu();
   HMENU sinks = CreatePopupMenu(), monitoring = CreatePopupMenu(), clicks = CreatePopupMenu();
-  HMENU drivers = CreatePopupMenu();
+  HMENU drivers = CreatePopupMenu(), exportsMenu = CreatePopupMenu();
+  std::wstring lastExportFile;
   std::vector<win::asio::Device> asio;
   unsigned backend=Driver;
   static constexpr auto& samples=win::AudioChoice::buffers;
@@ -80,6 +84,8 @@ class App final : private bvui::PixelView {
 
   void syncUiState() {
     isStandalone = true;
+    exportSupported = true;
+    exportHasFolder = true;
     isFullscreen = fullscreen;
     uiScale = scale;
     monitorMask = monitor;
@@ -206,6 +212,23 @@ class App final : private bvui::PixelView {
   void onLangChanged() override {
     win::saveLang(log.audioPath, lang == bvui::Lang::Ko);
     dirty = true;
+  }
+  bool onExport(bv::ExportFormat fmt) override {
+    if (totalCount <= 0) return false;
+    std::string stamp, fileStamp;
+    win::exportTimestamps(stamp, fileStamp);
+    const std::string host = usingAsio
+      ? ("Windows Standalone (" + std::string(statusText) + ")")
+      : "Windows Standalone (WASAPI)";
+    const bool ok = win::exportSession(window, makeExportSession(stamp, host), fmt, fileStamp, lastExportFile);
+    const char* name = (fmt == bv::ExportFormat::Csv) ? "csv" :
+                       (fmt == bv::ExportFormat::Markdown) ? "md" :
+                       (fmt == bv::ExportFormat::Text) ? "txt" : "ai_clipboard";
+    log.event("export format=%s ok=%d hits=%zu", name, int(ok), sessionHits.size());
+    return ok;
+  }
+  void onOpenExports() override {
+    win::openExportFolder(window, lastExportFile);
   }
 
   void toggleFullscreen() {
@@ -436,6 +459,7 @@ class App final : private bvui::PixelView {
   void writeFormat() {
     if (!formatLogged && capture.online.load()) {
       const auto& f = capture.format;
+      sessionRate = int(f.hz);
       log.event("stream hz=%u channels=%u format=%s%u buffer_frames=%u period_ms=%.3f latency_ms=%.3f",
                 f.hz,f.channels,f.floating?"float":"pcm",f.bits,f.buffer,f.period/10000.,f.latency/10000.);
       const auto& sink = capture.outputFormat;
@@ -660,6 +684,30 @@ class App final : private bvui::PixelView {
       log.event("open_logs");
       if (reinterpret_cast<INT_PTR>(ShellExecuteW(window,L"open",log.folder.c_str(),nullptr,nullptr,SW_SHOW))<=32)
         MessageBoxW(window,log.folder.c_str(),L"Log location",MB_OK);
+    } else if (cmd==ExportCsv || cmd==ExportMd || cmd==ExportTxt || cmd==ExportAi) {
+      if (totalCount <= 0) {
+        MessageBoxW(window, lang == bvui::Lang::Ko ? L"아직 기록된 타점이 없습니다." : L"No scored hits to export yet.",
+                    title, MB_ICONINFORMATION);
+        return;
+      }
+      const auto fmt = cmd==ExportCsv ? bv::ExportFormat::Csv :
+                       cmd==ExportMd ? bv::ExportFormat::Markdown :
+                       cmd==ExportTxt ? bv::ExportFormat::Text : bv::ExportFormat::AiClipboard;
+      const bool ok = onExport(fmt);
+      exportNotice = ok ? (cmd==ExportCsv ? 1 : cmd==ExportMd ? 2 : cmd==ExportTxt ? 3 : 4) : -1;
+      dirty = true;
+      if (!ok)
+        MessageBoxW(window, lang == bvui::Lang::Ko ? L"내보내기에 실패했습니다." : L"Export failed.",
+                    title, MB_ICONWARNING);
+      else if (cmd==ExportAi && !fullscreen) {
+        SetWindowTextW(window, L"BeatVernier - Copied AI prompt to clipboard");
+        SetTimer(window, 2, 1600, nullptr);
+      } else if (!fullscreen) {
+        SetWindowTextW(window, L"BeatVernier - Export saved");
+        SetTimer(window, 2, 1600, nullptr);
+      }
+    } else if (cmd==ExportDir) {
+      onOpenExports();
     } else if (cmd==Mark) {
       log.event("MARK id=%u frame=%llu view=%s take=%u running=%d hits=%u meter=%d/15 no_stream=%d overflow=%d",
                 ++marks,startedLive?capture.latestFrame.load():0,
@@ -829,6 +877,13 @@ public:
     AppendMenuW(menu,MF_STRING,Fullscreen,L"Full (F11)");
     AppendMenuW(menu,MF_STRING,Mark,L"Mark (F8)");
     AppendMenuW(menu,MF_STRING,Logs,L"Logs (F9)");
+    AppendMenuW(exportsMenu,MF_STRING,ExportCsv,L"Save CSV (Excel)...");
+    AppendMenuW(exportsMenu,MF_STRING,ExportMd,L"Save Markdown (.md)...");
+    AppendMenuW(exportsMenu,MF_STRING,ExportTxt,L"Save Text (.txt)...");
+    AppendMenuW(exportsMenu,MF_STRING,ExportAi,L"Copy AI Prompt");
+    AppendMenuW(exportsMenu,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(exportsMenu,MF_STRING,ExportDir,L"Open Exports Folder");
+    AppendMenuW(menu,MF_POPUP,UINT_PTR(exportsMenu),L"&Export");
     if (!CreateWindowW(cls.lpszClassName,title,style,CW_USEDEFAULT,CW_USEDEFAULT,
                        640,360,nullptr,menu,instance,this)) return 4;
     RECT area{};

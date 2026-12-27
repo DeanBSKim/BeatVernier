@@ -543,6 +543,13 @@ class PixelView : public Editor {
     c.fill(reportBox.L+1, reportBox.T+1, reportBox.W()-2, 29, Surface);
     c.fill(reportBox.L+1, reportBox.T+30, reportBox.W()-2, 1, Line);
     c.text(reportBox.L+14, reportBox.T+9, s(Str::ReportTitle), Pocket, 1);
+    if (exportHasFolder)
+      flatButton(reportOpenDir, s(Str::ExportFolder), Elevated, Border, Text, 1);
+    if (exportNotice != 0) {
+      static constexpr Str notices[4]{Str::SavedCsv, Str::SavedMd, Str::SavedTxt, Str::CopiedAi};
+      const char* msg = (exportNotice >= 1 && exportNotice <= 4) ? s(notices[exportNotice - 1]) : s(Str::ExportFail);
+      c.right(exportHasFolder ? 442 : 520, reportBox.T + 15, msg, exportNotice < 0 ? Alert : Pocket, 1);
+    }
     flatButton(reportClose, s(Str::Close), Elevated, Border, Bright, 1);
 
     const double avg = totalCount ? totalSum / totalCount : 0.0;
@@ -589,6 +596,11 @@ class PixelView : public Editor {
       }
     }
 
+    const bool canExp = exportSupported && totalCount > 0;
+    pillOption(reportCsv, "CSV", exportNotice == 1, canExp, Pocket);
+    pillOption(reportMd, "MD", exportNotice == 2, canExp, Pocket);
+    pillOption(reportTxt, "TXT", exportNotice == 3, canExp, Pocket);
+    pillOption(reportCopyAi, s(Str::CopyAi), exportNotice == 4, canExp, Rush);
     flatButton(reportRetry, s(Str::Retry), Pocket, Pocket, Void, 1);
   }
 

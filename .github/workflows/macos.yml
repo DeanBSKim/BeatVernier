@@ -10,7 +10,7 @@ jobs:
       - run: bash macos/build.command
       - name: Test timing and audio routing
         run: |
-          for t in timing playback duplex pixels; do
+          for t in timing onset playback duplex export pixels; do
             clang++ -O2 -std=c++20 -I. -DBV_PIXEL tests/$t.cpp -o build/mac/$t
             build/mac/$t
           done

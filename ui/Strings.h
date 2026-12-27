@@ -155,6 +155,13 @@ enum class Str : std::uint8_t {
   LoopPickCh,
   CoreAudioReload,
   SysBuffer,
+  CopyAi,
+  ExportFolder,
+  SavedCsv,
+  SavedMd,
+  SavedTxt,
+  CopiedAi,
+  ExportFail,
   Count
 };
 
@@ -211,7 +218,7 @@ inline constexpr const char* kEn[static_cast<std::size_t>(Str::Count)] = {
   "OFFSET",
   "OPT ▾",
   "BLIND MODE",
-  "SUMMARY",
+  "SUMMARY / EXPORT",
   "DEMO",
   "LIVE",
   "SMOOTH",
@@ -297,6 +304,13 @@ inline constexpr const char* kEn[static_cast<std::size_t>(Str::Count)] = {
   "LOOP / PICK DI CH",
   "COREAUDIO / RELOAD INPUT",
   "SYSTEM BUFFER",
+  "COPY AI",
+  "FOLDER",
+  "SAVED CSV",
+  "SAVED MD",
+  "SAVED TXT",
+  "COPIED FOR AI",
+  "EXPORT FAILED",
 };
 
 inline constexpr const char* kKo[static_cast<std::size_t>(Str::Count)] = {
@@ -352,7 +366,7 @@ inline constexpr const char* kKo[static_cast<std::size_t>(Str::Count)] = {
   "보정",
   "옵션 ▾",
   "눈감고 연습",
-  "결과 요약",
+  "결과 요약 · 내보내기",
   "예시 보기",
   "연습 복귀",
   "부드럽게",
@@ -438,6 +452,13 @@ inline constexpr const char* kKo[static_cast<std::size_t>(Str::Count)] = {
   "루프백 · DI 선택",
   "COREAUDIO · 기본 입력 새로고침",
   "시스템 버퍼",
+  "AI 복사",
+  "폴더",
+  "CSV 저장됨",
+  "MD 저장됨",
+  "TXT 저장됨",
+  "AI용 복사됨",
+  "내보내기 실패",
 };
 
 inline constexpr const char* tr(Lang lang, Str id) {

@@ -114,6 +114,9 @@ if(BUILD_TESTING)
   add_executable(timing_tests tests/timing.cpp)
   target_include_directories(timing_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME timing COMMAND timing_tests)
+  add_executable(export_tests tests/export.cpp)
+  target_include_directories(export_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  add_test(NAME export COMMAND export_tests)
   add_executable(sync_tests tests/sync.cpp)
   target_include_directories(sync_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
     "${IPLUG2_DIR}/Dependencies/IPlug/CLAP_SDK/include"

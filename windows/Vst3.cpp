@@ -10,6 +10,7 @@
 #include "HostTime.h"
 #include "Playback.h"
 #include "Bitmap.h"
+#include "ExportHost.h"
 #include <commctrl.h>
 #include <windowsx.h>
 #include "ui/Editor.h"
@@ -214,6 +215,24 @@ class View final : public IPlugView, private bvui::PixelView {
   HWND window=nullptr;
 
   ULONGLONG pulseUntil=0;
+  std::wstring lastExportFile;
+
+  bool onExport(bv::ExportFormat fmt) override {
+    if (totalCount <= 0) return false;
+    std::string stamp, fileStamp;
+    win::exportTimestamps(stamp, fileStamp);
+    const std::string host =
+#ifdef BV_CLICK_EDITION
+      "Windows VST3 (BeatVernier Click)";
+#else
+      "Windows VST3 (BeatVernier)";
+#endif
+    return win::exportSession(window, makeExportSession(stamp, host), fmt, fileStamp, lastExportFile);
+  }
+
+  void onOpenExports() override {
+    win::openExportFolder(window, lastExportFile);
+  }
 
   void onCycleClick() override {
     const auto before=settings;
@@ -234,6 +253,7 @@ class View final : public IPlugView, private bvui::PixelView {
   }
 
   void updateClock() {
+    sessionRate = owner.clockRate.load();
     unsigned bus=owner.pulseBus.exchange(0,std::memory_order_relaxed);
     const auto now=GetTickCount64();
     if (bus) pulseUntil=now+125;
@@ -299,6 +319,8 @@ public:
   explicit View(Analyzer& a) : PixelView(a.input,a.settings),owner(a) {
     owner.addRef();
     isStandalone = false;
+    exportSupported = true;
+    exportHasFolder = true;
     pluginClick=true;
     lang = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_KOREAN ? bvui::Lang::Ko : bvui::Lang::En;
   }

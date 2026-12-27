@@ -23,16 +23,55 @@ struct App : bvui::PixelView {
   NSString* profile=nil;
   FILE* log=nullptr;
   NSString* folder;
+  NSString* exportFolder;
+  NSString* lastExportFile=nil;
   App(bv::Input& stream,bv::Settings& config):PixelView(stream,config),audio(stream) {
     isStandalone=coreAudio=true;
+    exportSupported=true;
+    exportHasFolder=true;
     settings.selectMic(true);
     setStatusText("COREAUDIO");
     lang=[[NSUserDefaults standardUserDefaults] boolForKey:@"ko"] ? bvui::Lang::Ko : bvui::Lang::En;
     folder=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Logs/BeatVernier"];
+    exportFolder=[folder stringByAppendingPathComponent:@"Exports"];
     [[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+    [[NSFileManager defaultManager] createDirectoryAtPath:exportFolder withIntermediateDirectories:YES attributes:nil error:nil];
     log=fopen([[folder stringByAppendingPathComponent:@"hits-0.7.csv"] fileSystemRepresentation],"a");
     if (log && ftell(log)==0) fprintf(log,"unix_time,take,sample,step,delta_ms,reference,bpm,division,channel,offset_ms,grid_name\n");
     selectDevice();
+  }
+  bool onExport(bv::ExportFormat fmt) override {
+    if (totalCount<=0) return false;
+    NSDateFormatter* df=[NSDateFormatter new];
+    df.dateFormat=@"yyyy-MM-dd HH:mm:ss";
+    NSDate* now=[NSDate date];
+    std::string stamp=[[df stringFromDate:now] UTF8String];
+    df.dateFormat=@"yyyyMMdd-HHmmss";
+    std::string fileStamp=[[df stringFromDate:now] UTF8String];
+    auto session=makeExportSession(stamp,"macOS CoreAudio");
+    std::string body=bv::formatExport(session,fmt);
+    if (body.empty()) return false;
+    if (fmt==bv::ExportFormat::AiClipboard) {
+      NSString* nsBody=[NSString stringWithUTF8String:body.c_str()];
+      if (!nsBody) return false;
+      NSPasteboard* pb=[NSPasteboard generalPasteboard];
+      [pb clearContents];
+      return [pb setString:nsBody forType:NSPasteboardTypeString];
+    }
+    [[NSFileManager defaultManager] createDirectoryAtPath:exportFolder withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString* name=[NSString stringWithUTF8String:bv::makeFilename(fileStamp,session,fmt).c_str()];
+    NSString* path=[exportFolder stringByAppendingPathComponent:name];
+    NSData* data=[NSData dataWithBytes:body.data() length:body.size()];
+    BOOL ok=[data writeToFile:path atomically:YES];
+    if (ok) lastExportFile=path;
+    return ok;
+  }
+  void onOpenExports() override {
+    if (lastExportFile && [[NSFileManager defaultManager] fileExistsAtPath:lastExportFile]) {
+      [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:lastExportFile]]];
+    } else {
+      [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:exportFolder]];
+    }
   }
   void save() {
     if (!profile) return;
@@ -115,6 +154,7 @@ struct App : bvui::PixelView {
     readProperty(device,kAudioDevicePropertyBufferFrameSize,activeFrames);
     outputDelay=0;
     readProperty(device,kAudioDevicePropertyLatency,outputDelay,kAudioObjectPropertyScopeOutput);
+    sessionRate=int(rate+.5);
     audio.prepare(sound,unsigned(rate+.5),-1);
     if (AudioDeviceCreateIOProcID(device,process,this,&callback) || AudioDeviceStart(device,callback))
       return fail("DEVICE ERROR");
