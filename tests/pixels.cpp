@@ -106,6 +106,21 @@ struct TestView : bvui::PixelView {
     CHECK(rhythm==14);
     click(550,170,false,false);
     CHECK(rhythm==15);
+    click(bvui::beatPresets[0].MW(), bvui::beatPresets[0].MH(), false, false);
+    CHECK((rhythm >> 4) == 10u);
+    click(bvui::beatPresets[1].MW(), bvui::beatPresets[1].MH(), false, false);
+    CHECK((rhythm >> 4) == 1u);
+    click(bvui::beatPresets[2].MW(), bvui::beatPresets[2].MH(), false, false);
+    CHECK((rhythm >> 4) == 0u);
+    lang = bvui::Lang::Ko;
+    for (int t : {0, 1, 2, 3}) {
+      setupTab = t;
+      dirty = true;
+      draw();
+      CHECK(*std::max_element(canvas.pixels.begin(), canvas.pixels.end()) < palette.size());
+    }
+    setupTab = 3;
+    lang = bvui::Lang::En;
     draw();
     click(270,85,false,false);
     click(bvui::drvBtn.MW(), bvui::drvBtn.MH(), false, false);

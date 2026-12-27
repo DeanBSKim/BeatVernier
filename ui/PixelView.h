@@ -86,9 +86,9 @@ class PixelView : public Editor {
     // Quiet hardware/status pill (clickable -> Setup)
     const char* pill = demo ? s(Str::DemoBadge) :
       settings.mode == Mode::Host ? "DAW" :
-      pluginClick && clickPulse ? (clickPulse==1 ? "MAIN OUT" : "AUX OUT") :
+      pluginClick && clickPulse ? (clickPulse==1 ? s(Str::MainOut) : s(Str::AuxOut)) :
       pluginClick && settings.mode==Mode::Internal ?
-        (separateClick && !auxReady ? "NO AUX" : "INTERNAL") :
+        (separateClick && !auxReady ? s(Str::NoAux) : s(Str::Internal)) :
       (statusText[0] ? statusText : (usingAsio ? "ASIO" : "WASAPI"));
     flatButton(statusPill,pill,clickPulse ? PocketBg : Base,clickPulse ? Pocket : demo ? Drag : Border,
                clickPulse ? Pocket : demo ? Drag : Muted,1);
@@ -103,7 +103,7 @@ class PixelView : public Editor {
       const int bh = (i == 1) ? 16 : 14;
       const int by = 21 - bh/2;
       const Color fill = on ? (i == 1 ? Pocket : Rush) : (i == 1 ? Line : Elevated);
-      const Color edge = chosen ? Pocket : on ? Bright : Void;
+      const Color edge = chosen ? Pocket : on ? Bright : selectable ? Border : Void;
       const Color fg = on ? Void : chosen ? Pocket : Muted;
       if (chosen) c.fill(bx+2,6,bw-4,3,Pocket);
       c.box(bx, by, bw, bh, edge, fill);
@@ -229,13 +229,13 @@ class PixelView : public Editor {
     // Center overlays inside scope: Blind mode, Calibration, or Idle prompt
     if (running && countdown && !demo && !calibrating) {
       c.box(207,py0+12,226,103,PocketLine,Base);
-      c.center(320,py0+28,"COUNT IN",Muted,1);
+      c.center(320,py0+28,s(Str::CountIn),Muted,1);
       char digit[]{char('0'+countdown),0};
       c.center(320,py0+67,digit,countdown==1 ? Drag : Pocket,6);
       for (unsigned i=0;i<4;++i)
         c.fill(253+int(i)*35,py0+99,29,4,i<5-countdown ? Pocket : Line);
     } else if (running && display.state==State::Stereo) {
-      c.center(320,py0+63,"CH2 UNAVAILABLE",Alert,1);
+      c.center(320,py0+63,s(Str::Ch2Unavail),Alert,1);
     } else if (hideLive) {
       c.dim(sx+1, py0, sw-2, py1 - py0, Void);
       c.box(198, py0 + 22, 244, 88, PocketLine, Base);
@@ -253,9 +253,9 @@ class PixelView : public Editor {
       const char* hint = running ? s(Str::HintAwait) : s(Str::HintStart);
       if (calibrating && loopback) {
         if (display.state==State::Measured) {
-          std::snprintf(buf,sizeof buf,"LOOPBACK +%.1f MS",display.value/10.);
+          std::snprintf(buf,sizeof buf,"%s +%.1f MS",s(Str::LoopbackOk),display.value/10.);
           hint=buf;
-        } else hint="LOOPBACK FAILED";
+        } else hint=s(Str::LoopbackFail);
       }
       if (calibrating && measuringNoise && display.state == State::Unstable)
         hint = s(Str::HintGateUnchanged);
@@ -303,9 +303,9 @@ class PixelView : public Editor {
     c.box(428, my, 200, mh, Line, Surface);
     const char* mTitle = overflow ? s(Str::HitsLost) : noStream ? s(Str::NoInput) : s(Str::InputLabel);
     if (!isStandalone && running && !demo && !calibrating && !overflow) {
-      if (noStream) mTitle="NO AUDIO BLOCKS";
-      else if (display.state==State::Stereo) mTitle="NO CH2";
-      else if (display.state!=State::Waiting) mTitle=meter ? "INPUT" : "LOW / SILENT";
+      if (noStream) mTitle=s(Str::NoAudioBlocks);
+      else if (display.state==State::Stereo) mTitle=s(Str::NoCh2);
+      else if (display.state!=State::Waiting) mTitle=meter ? s(Str::InputLabel) : s(Str::LowSilent);
     }
     c.text(438, my+8, mTitle, overflow || noStream ? Alert : Muted, 1);
     std::snprintf(buf, sizeof buf, "%d dB", settings.gateDb);
@@ -358,7 +358,7 @@ class PixelView : public Editor {
       static constexpr Str clkStr[4]{Str::ClickOff, Str::ClickLow, Str::ClickMid, Str::ClickHigh};
       const unsigned lvl = std::min(3u, clickLevel);
       if (pluginClick && !demo && !calibrating)
-        flatButton(clickBox,lvl ? s(clkStr[lvl]) : "+ CLICK",lvl ? PocketBg : Base,
+        flatButton(clickBox,lvl ? s(clkStr[lvl]) : s(Str::AddClick),lvl ? PocketBg : Base,
                    Pocket,lvl ? Pocket : Bright,1);
       else flatButton(clickBox,s(clkStr[lvl]),Base,secEdge,lvl==0 ? Muted : secFg,1);
     } else if (settings.mode == Mode::First) {
@@ -407,7 +407,7 @@ class PixelView : public Editor {
       const bool act = (setupTab == i);
       c.fill(tabs[i].L, tabs[i].T, tabs[i].W(), tabs[i].H(), act ? Base : Surface);
       c.fill(tabs[i].L, tabs[i].B - 2, tabs[i].W(), act ? 2 : 1, act ? Pocket : Line);
-      c.center(tabs[i].MW(), tabs[i].MH(), i==3 ? "RHYTHM" : s(tabLbls[i]), act ? Pocket : Muted, 1);
+      c.center(tabs[i].MW(), tabs[i].MH(), i==3 ? s(Str::TabRhythm) : s(tabLbls[i]), act ? Pocket : Muted, 1);
     }
 
     char buf[48];
@@ -426,7 +426,7 @@ class PixelView : public Editor {
       c.text(256, 208, s(Str::Driver), Muted, 1);
       if (isStandalone) {
 #ifdef __APPLE__
-        flatButton(drvBtn,"COREAUDIO / RELOAD DEFAULT INPUT",PocketBg,Pocket,Pocket,1);
+        flatButton(drvBtn,s(Str::CoreAudioReload),PocketBg,Pocket,Pocket,1);
 #else
         flatButton(drvBtn, usingAsio ? driverText : "WASAPI", PocketBg, usingAsio ? Pocket : Border,
                    usingAsio ? Pocket : Text, 1);
@@ -443,33 +443,39 @@ class PixelView : public Editor {
         c.text(480,258,actual,Pocket,1);
       }
 #ifdef __APPLE__
-      c.text(256,284,"SYSTEM BUFFER",Text,1);
+      c.text(256,284,s(Str::SysBuffer),Text,1);
 #else
       const char* bufLbl[5]{s(Str::DrvDefault), "32", "64", "128", "256"};
       for (unsigned i = 0; i < 5; ++i)
         pillOption(bufBtns[i], bufLbl[i], bufferChoice == i, isStandalone && usingAsio);
 
 #endif
-      c.text(256,322,display.state==State::Stereo ? "NEED CH2" : "ANALYSIS",Muted,1);
-      const char* labels[]{"BOTH","CH1","CH2"};
+      c.text(256,322,display.state==State::Stereo ? s(Str::NeedCh2) : s(Str::Analysis),Muted,1);
+      const char* labels[]{s(Str::AnalysisBoth),s(Str::AnalysisCh1),s(Str::AnalysisCh2)};
       for (unsigned i=0;i<3;++i)
         pillOption(analysisBtns[i],labels[i],settings.analysis==i,!calibrating);
       return;
     }
     if (setupTab==3) {
-      c.text(256,108,"CLICK PATTERN",Muted,1);
-      const char* labels[]{"FOLLOW GRID","1/4","1/8","1/16","1/8T","SWING 2:1"};
+      c.text(256,108,s(Str::ClickPattern),Muted,1);
+      if (rhythm>>4) c.right(622,114,s(Str::BeatsAbove),Pocket,1);
+      const char* labels[]{s(Str::FollowGrid),"1/4","1/8","1/16","1/8T",s(Str::SwingLabel)};
       for (unsigned i=0;i<6;++i) pillOption(patterns[i],labels[i],!(rhythm>>4) && (rhythm&7)==patternCodes[i],!calibrating);
-      pillOption(gapBtn,"GAP / 3 BARS ON + 1 BAR OFF",rhythm&8,!calibrating);
-      if (rhythm>>4) c.text(256,193,"BEATS SELECTED ABOVE",Pocket,1);
-      std::snprintf(buf,sizeof buf,"SCORING GRID %s",settings.gridName());
-      c.text(256,260,buf,Pocket,1);
+      pillOption(gapBtn,s(Str::GapBtn),rhythm&8,!calibrating);
+      const unsigned selMask = rhythm >> 4;
+      pillOption(beatPresets[0], s(Str::Backbeat24), selMask == 10u, !calibrating);
+      pillOption(beatPresets[1], s(Str::Beat1Only), selMask == 1u, !calibrating);
+      pillOption(beatPresets[2], s(Str::AllBeats), selMask == 0u, !calibrating);
       if (pluginClick) {
-        c.text(256,283,separateClick && !auxReady ? "AUX INACTIVE / CHECK DAW ROUTING" :
-               "CLICK OUTPUT",separateClick && !auxReady ? Drag : Muted,1);
-        pillOption(routeMain,"MAIN MIX",!separateClick,!calibrating);
-        pillOption(routeAux,"AUX 3 + 4",separateClick,!calibrating);
-      } else if (!clickLevel) c.text(256,283,"CLICK OFF",Drag,1);
+        c.text(256,285,separateClick && !auxReady ? s(Str::AuxInactive) :
+               s(Str::ClickOutput),separateClick && !auxReady ? Drag : Muted,1);
+        pillOption(routeMain,s(Str::RouteMain),!separateClick,!calibrating);
+        pillOption(routeAux,s(Str::RouteAux),separateClick,!calibrating);
+      } else {
+        std::snprintf(buf,sizeof buf,"%s: %s",s(Str::ScoringGrid),settings.gridName());
+        c.text(256,288,buf,Pocket,1);
+        c.right(622,294,!clickLevel ? s(Str::ClickOff) : s(Str::TipBeatsAbove),!clickLevel ? Drag : Muted,1);
+      }
       return;
     }
 
@@ -500,11 +506,11 @@ class PixelView : public Editor {
       else
         std::snprintf(buf, sizeof buf, "%s", s(Str::AsioNA));
       pillOption(asioDelayBtn, buf, false, delayEn && asioDelayTenths >= 0, Pocket);
-      if (usingAsio) pillOption(autoDelayBtn,asioDelayTenths<0 ? "AUTO / NO DATA" :
-        "AUTO / ASIO",settings.autoDelay,delayEn);
+      if (usingAsio) pillOption(autoDelayBtn,asioDelayTenths<0 ? s(Str::AutoNoData) :
+        s(Str::AutoAsio),settings.autoDelay,delayEn);
 #endif
       if (usingAsio || coreAudio)
-        pillOption(loopBtn,settings.mic || !settings.analysis ? "LOOP / PICK DI CH" : "LOOPBACK",
+        pillOption(loopBtn,settings.mic || !settings.analysis ? s(Str::LoopPickCh) : s(Str::LoopbackBtn),
                    loopback && running,delayEn && !settings.mic && settings.analysis && !running && !demo);
       pillOption(measure, s(Str::MeasureDelay), calibrating && !measuringNoise && running,
                  delayEn && !running && !demo, Rush);

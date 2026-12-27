@@ -164,27 +164,86 @@ void checkSessions() {
 
 void checkCountIn() {
   for (int hz:{44100,48000,96000}) for (int bpm:{90,120,137,240}) {
-    for (auto mode:{Mode::Internal,Mode::First}) {
-      Settings s{bpm,2,-36,mode};
+    // First hit skips count-in completely even when preparePractice(true) was called.
+    {
+      Settings s{bpm,2,-36,Mode::First};
       Input input;
       input.preparePractice(true);
       unsigned take=input.start(s);
-      Grid grid(hz,s);
-      int start=int(grid.position(8));
-      std::vector<float> samples(start+hz/4);
+      std::vector<float> samples(hz/2);
       samples[100]=.8f;
-      samples[start-3]=.9f;
-      samples[start]=.5f;
       for (int i=0;i<int(samples.size());i+=127) {
         float* in[]{samples.data()+i};
         input.process(hz,in,1,std::min(127,int(samples.size())-i));
       }
       int hits=0;
       input.drain(take,[&](Hit h) {
-        CHECK(h.sample==start && h.step==0 && h.deltaMs==0 && h.reference==(mode==Mode::First));
+        CHECK(h.sample==100 && h.step==0 && h.deltaMs==0 && h.reference);
         ++hits;
       });
       CHECK(hits==1);
+    }
+    // Internal mode pre-warms detector during count-in, suppresses held count-in notes,
+    // and scores Beat-1 Rush (-15 ms) and dead-on Beat 1 with offset 0 and +7.9 ms.
+    for (int offset : {0, 79}) {
+      Settings s{bpm,2,-36,Mode::Internal,offset};
+      Grid grid(hz,s);
+      const int start=int(grid.position(8));
+      const int delay=int(std::llround(offset*hz/10000.0));
+      const int beat1=start+delay;
+      {
+        Input input;
+        input.preparePractice(true);
+        unsigned take=input.start(s);
+        std::vector<float> samples(beat1+hz/4);
+        samples[100]=.8f;
+        std::fill(samples.begin()+start/2, samples.end(), 0.25f);
+        for (int i=0;i<int(samples.size());i+=127) {
+          float* in[]{samples.data()+i};
+          input.process(hz,in,1,std::min(127,int(samples.size())-i));
+        }
+        int hits=0;
+        input.drain(take,[&](Hit) { ++hits; });
+        CHECK(hits==0);
+      }
+      {
+        Input input;
+        input.preparePractice(true);
+        unsigned take=input.start(s);
+        const int rush=beat1-int(std::lround(hz*15./1000.));
+        std::vector<float> samples(beat1+hz/4);
+        samples[100]=.8f;
+        samples[rush]=.7f;
+        for (int i=0;i<int(samples.size());i+=127) {
+          float* in[]{samples.data()+i};
+          input.process(hz,in,1,std::min(127,int(samples.size())-i));
+        }
+        int hits=0;
+        input.drain(take,[&](Hit h) {
+          CHECK(h.sample==rush && h.step==0 && !h.reference &&
+                std::abs(h.deltaMs-(-15.0))<=1000./hz+1e-6);
+          ++hits;
+        });
+        CHECK(hits==1);
+      }
+      {
+        Input input;
+        input.preparePractice(true);
+        unsigned take=input.start(s);
+        std::vector<float> samples(beat1+hz/4);
+        samples[100]=.8f;
+        samples[beat1]=.5f;
+        for (int i=0;i<int(samples.size());i+=127) {
+          float* in[]{samples.data()+i};
+          input.process(hz,in,1,std::min(127,int(samples.size())-i));
+        }
+        int hits=0;
+        input.drain(take,[&](Hit h) {
+          CHECK(h.sample==beat1 && h.step==0 && h.deltaMs==0 && !h.reference);
+          ++hits;
+        });
+        CHECK(hits==1);
+      }
     }
   }
 }
@@ -254,6 +313,12 @@ int main() {
     std::fill(right.begin(),right.end(),0.f);
     in.process(hz,pair,2,hz*4);
     CHECK(in.display(take).state==State::Unstable);
+    s.gateDb=-18;
+    take=in.start(s,false,true);
+    std::fill(right.begin(),right.end(),0.f);
+    for (int j=0;j<6;++j) right[hz*j/2+hz/100]=.015f;
+    in.process(hz,pair,2,hz*4);
+    CHECK(in.display(take).state==State::Measured && in.display(take).value==100);
   }
   for (unsigned channel=0;channel<=2;++channel) {
     Input in;

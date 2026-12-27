@@ -378,10 +378,10 @@ class App final : private bvui::PixelView {
   }
 
   void beginCapture(bool fresh=false) {
-    lead=!calibrating && (fresh || countdown>0);
+    lead=!calibrating && settings.mode==bv::Mode::Internal && (fresh || countdown>0);
     countdown=lead?4:0;
     audioBeat=subBeat=beat=0;
-    useAudioClock=!calibrating;
+    useAudioClock=!calibrating && settings.mode==bv::Mode::Internal;
     logTakeStart();
     log.event("count_in take=%u beats=%d",take,lead?4:0);
     nextReport = GetTickCount64()+1000;
@@ -394,7 +394,7 @@ class App final : private bvui::PixelView {
       bv::Playback{settings.mic ? 0u : monitor,gains[clickLevel],settings.bpm,lowLatency,settings.gridCode(),lead};
     sound.rhythm=rhythm;
     if (calibrating && loopback) {
-      sound={0,.04f,120};
+      sound={0,.12f,120};
       log.event("loopback take=%u channel=%u",take,settings.analysis);
     }
     if (backend!=Driver)

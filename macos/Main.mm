@@ -103,11 +103,11 @@ struct App : bvui::PixelView {
     if (!device || !readProperty(device,kAudioDevicePropertyNominalSampleRate,rate) ||
         !(rate>=8000 && rate<=768000)) return fail("INPUT ERROR");
     constexpr float gains[]{0,.04f,.10f,.20f};
-    lead=countIn && !calibrating;
+    lead=countIn && !calibrating && settings.mode==bv::Mode::Internal;
     bv::Playback sound{settings.mic || calibrating ? 0u : monitorMask,calibrating ? 0 : gains[clickLevel],
                        settings.bpm,true,settings.gridCode(),lead};
     sound.rhythm=rhythm;
-    if (calibrating && loopback) sound={0,.04f,120};
+    if (calibrating && loopback) sound={0,.12f,120};
     AudioObjectPropertyAddress addr{kAudioDevicePropertyStreams,kAudioObjectPropertyScopeOutput,0};
     UInt32 bytes=0;
     if (sound.enabled() && (AudioObjectGetPropertyDataSize(device,&addr,0,nullptr,&bytes) || !bytes))

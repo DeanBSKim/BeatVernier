@@ -63,6 +63,7 @@ constexpr Box patterns[]{{256,124,374,152},{380,124,498,152},{504,124,622,152},
                          {256,158,374,186},{380,158,498,186},{504,158,622,186}};
 constexpr Box routeMain{256,306,435,334}, routeAux{443,306,622,334};
 constexpr Box gapBtn{256,210,622,238};
+constexpr Box beatPresets[3]{{256, 248, 374, 276}, {380, 248, 498, 276}, {504, 248, 622, 276}};
 // Tab 0: Audio
 constexpr Box inDi{256, 124, 435, 152};
 constexpr Box inMic{443, 124, 622, 152};
@@ -469,6 +470,26 @@ protected:
       if (calibrating) return;
       for (unsigned i=0;i<6;++i) if (patterns[i].Contains(x,y)) rhythm=(rhythm&8)|patternCodes[i];
       if (gapBtn.Contains(x,y)) rhythm^=8;
+      if (beatPresets[0].Contains(x, y)) {
+        rhythm = ((rhythm >> 4) == 10u) ? (rhythm & 15) : ((rhythm & 15) | (10u << 4));
+        if (!clickLevel && (rhythm >> 4)) onCycleClick();
+        else onLiveChange(false);
+        dirty = true;
+        return;
+      }
+      if (beatPresets[1].Contains(x, y)) {
+        rhythm = ((rhythm >> 4) == 1u) ? (rhythm & 15) : ((rhythm & 15) | (1u << 4));
+        if (!clickLevel && (rhythm >> 4)) onCycleClick();
+        else onLiveChange(false);
+        dirty = true;
+        return;
+      }
+      if (beatPresets[2].Contains(x, y)) {
+        rhythm &= 15;
+        onLiveChange(false);
+        dirty = true;
+        return;
+      }
       if (pluginClick && routeMain.Contains(x,y)) separateClick=false;
       if (pluginClick && routeAux.Contains(x,y)) separateClick=true;
       onLiveChange(false);

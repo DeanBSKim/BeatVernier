@@ -70,8 +70,16 @@ public:
     settings = s;
     rate = hz;
     cursor=start;
-    firstScoredFrame=lead;
-    if (s.mode == Mode::Internal) origin = lead;
+    firstScoredFrame=0;
+    if (s.mode == Mode::Internal) {
+      origin = lead;
+      if (lead > 0) {
+        const auto delay = std::llround(s.offset * hz / 10000.0);
+        const auto halfStep = std::max<std::int64_t>(0, -grid.position(-1) / 2);
+        const auto pre = std::min<std::int64_t>(halfStep, std::int64_t(hz) * 120 / 1000);
+        firstScoredFrame = std::max<std::int64_t>(0, lead + delay - pre);
+      }
+    }
     detector.reset(hz, s.gateDb);
     // Keep fast sixteenths available even if the displayed grid is coarser.
     holdoff = std::min(hz * 70 / 1000, hz * 9 / s.bpm);
@@ -119,16 +127,9 @@ public:
     }
     float peak = 0;
     for (int i = 0; i < frames; ++i, ++cursor) {
-      if (cursor < firstScoredFrame) {
-        // Keep the meter responsive without priming the detector during count-in.
-        for (int ch=0;ch<channels;++ch) {
-          const float x=float(inputs[ch][i]);
-          if (std::isfinite(x)) peak=std::max(peak,std::abs(x));
-        }
-        continue;
-      }
       const auto at = detector.detect(inputs, channels, i, cursor, holdoff, peak);
       if (at < 0) continue;
+      if (at < firstScoredFrame) continue;
       if (synced) {
         auto hit = timeline.match(at, rate, settings);
         hit.newSegment = segment;
@@ -140,7 +141,9 @@ public:
       } else {
         const auto delay = settings.mode == Mode::Internal
           ? std::llround(settings.offset * rate / 10000.0) : 0;
-        emit(grid.match(origin + delay, at));
+        const auto hit = grid.match(origin + delay, at);
+        if (firstScoredFrame > 0 && hit.step < 0) continue;
+        emit(hit);
       }
     }
     return peak;
@@ -260,7 +263,7 @@ public:
         if (settings.mode!=Mode::Internal) { streamFrame=-1; leadFrames=0; }
         else if (!resume) preparePractice(true);
       }
-      if (leadFrames<0) leadFrames=Grid(rate,{settings.bpm,1}).position(4);
+      if (leadFrames<0) leadFrames = settings.mode==Mode::Internal ? Grid(rate,{settings.bpm,1}).position(4) : 0;
       analyzer.reset(rate, settings, streamFrame<0 ? 0 : streamFrame,leadFrames);
       delay = {};
       gate = std::pow(10.f, settings.gateDb / 20.f);
@@ -287,7 +290,8 @@ public:
       return;
     }
     if (settings.mode == Mode::Measure) {
-      delay.process(inputs, channels, frames, rate, gate, loopback);
+      const float measureGate = loopback ? std::min(gate, 0.008f) : gate;
+      delay.process(inputs, channels, frames, rate, measureGate, loopback);
       status.store((std::uint64_t(take) << 32) | unsigned(delay.state) | (delay.progress() << 3) | (delay.offset << 8));
       level.store(1);
       return;
