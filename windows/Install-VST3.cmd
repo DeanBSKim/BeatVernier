@@ -21,9 +21,10 @@ goto install
 mkdir "%bundle%\%bin%" || goto failed
 :install
 copy /y /b "%src%" "%target%" >nul || goto failed
-echo Installed. Add the following path to REAPER Preferences - Plug-ins - VST:
+echo Installed. Rescan VST3 effects in your DAW.
+echo If needed, add this folder to your DAW's plug-in search paths:
 echo "%root%"
-echo Keep existing paths, then select Re-scan.
+echo Keep existing paths. In REAPER, use Preferences - Plug-ins - VST - Re-scan.
 pause
 exit /b 0
 :failed

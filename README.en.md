@@ -21,11 +21,21 @@ Choose which beats you hear and how finely BeatVernier measures your playing. Tr
 
 **Reading the display** · Dots to the left are early. Dots to the right are late. A wide spread can reveal uneven timing even when the average is near zero. Rests are unscored.
 
-## Practice in REAPER on Windows
+## Practice in your DAW
 
-1. Close REAPER and run `Install-VST3.cmd` from the extracted VST3 package. Reopen REAPER and rescan your plug-ins. If needed, add `%LOCALAPPDATA%\Programs\Common\VST3` under Preferences → Plug-ins → VST.
-2. Add **BeatVernier** or **BeatVernier Click** to your bass track’s FX chain. Arm the track, enable input monitoring and keep the plug-in window open.
-3. To follow a song, select **DAW** and start playback in REAPER. To practice with the transport stopped, press **+ CLICK** at the bottom of the plug-in.
+The **Windows x64 plug-in** is designed for DAWs that load **VST3 audio effects**. Plug-in scanning and monitoring vary by host. Compatibility has not been verified in every DAW.
+
+1. Close your DAW and run `Install-VST3.cmd` from the extracted Windows VST3 package. Reopen your DAW and rescan for plug-ins.
+2. Insert **BeatVernier** or **BeatVernier Click** as an effect on your bass audio track. Enable input monitoring and arm the track if required. Keep the plug-in window open while practicing.
+3. **To play along with a song**, choose **DAW** and start playback. Scoring uses the tempo and musical position supplied by your DAW.
+4. **To use the internal metronome**, press **+ CLICK**. This also works with playback stopped if your DAW continues processing audio on the track.
+
+<details>
+<summary>Plug-in missing after installation? Example for REAPER</summary>
+
+In REAPER, open Preferences → Plug-ins → VST → Edit path list → Add. Add `%LOCALAPPDATA%\Programs\Common\VST3` and select **Re-scan**. In other DAWs, check the host’s VST3 search paths and scanning options.
+
+</details>
 
 Both plug-ins include a click. For existing projects, install the edition you originally used. **Turn off the internal click before recording the track output or rendering in real time.** It can be audible in the result.
 
@@ -50,7 +60,7 @@ Save [trends.html](tools/trends.html) locally, open it in a browser and select m
 
 ## Development and testing
 
-BeatVernier started as a way to check a note’s timing without stopping to zoom in on a waveform. RC1 still needs hands-on testing with Windows audio interfaces, REAPER and Mac hardware.
+BeatVernier started as a way to check a note’s timing without stopping to zoom in on a waveform. RC1 still needs hands-on testing with Windows audio interfaces, VST3 hosts and Mac hardware.
 
 <details>
 <summary>Implementation, tests and credits</summary>
