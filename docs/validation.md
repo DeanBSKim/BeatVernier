@@ -27,7 +27,10 @@
 
 ## IDMT-SMT-Bass-Single-Track 실연주 DI 검증
 
-외부 공개 데이터셋 **IDMT-SMT-Bass-Single-Track** (Zenodo 레코드 `7544099`, 17개 모노 일렉트릭 베이스 트랙, 총 948타, `CC BY-NC-ND 4.0`)을 사용해 [`OnsetDetector`](../Onset.h)의 실제 베이스 DI 성능을 검증하고 개선했습니다. 라이선스 준수를 위해 오디오·XML 파일은 저장소에 포함하지 않았으며, 별도로 내려받은 폴더에 대해 아래 명령으로 재현할 수 있습니다.
+외부 공개 데이터셋 **IDMT-SMT-Bass-Single-Track** (17개 모노 일렉트릭 베이스 트랙, 총 948타)을 사용해 [`OnsetDetector`](../Onset.h)의 실제 베이스 DI 성능을 검증하고 개선했습니다. 라이선스 준수를 위해 오디오·XML·PDF 원본 파일은 저장소에 포함하지 않았으며, 별도로 내려받은 폴더에 대해 아래 명령으로 재현할 수 있습니다.
+
+- **출처:** Jakob Abeßer (Fraunhofer IDMT), *IDMT-SMT-Bass-Single-Track Dataset*, Zenodo, DOI: [10.5281/zenodo.7544099](https://doi.org/10.5281/zenodo.7544099) (Zenodo 메타데이터 `CC BY-NC-ND 4.0`, 배포 PDF 내 `CC BY-SA 4.0`; 공개 성능 평가 목적으로만 사용)
+- **인용 논문:** J. Abeßer, P. Kramer, C. Dittmar, G. Schuller, *"Parametric Audio Coding of Bass Guitar Recordings using a Tuned Physical Modeling Algorithm"*, Proceedings of the 16th International Conference on Digital Audio Effects (DAFx-13), 2013.
 
 ```sh
 python3 tools/bench_idmt.py <IDMT-SMT-BASS-SINGLE-TRACKS>
