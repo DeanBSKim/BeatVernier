@@ -2,7 +2,7 @@
 
 베이스를 연주하면서 각 음이 기준 박보다 몇 밀리초 빠르거나 늦었는지 확인하는 경량 연습 도구입니다. **v0.7.0에서는 클릭을 듣는 박과 연주를 판정하는 간격을 따로 고릅니다.** 2·4박만 들으면서 셋잇단음이나 스윙을 연습할 수 있습니다.
 
-[연습 가이드](docs/guide.md) · [빌드 방법](docs/build.md) · [검증 결과](docs/validation.md) · [0.7 피드백 남기기](docs/feedback.md)
+[연습 가이드](docs/guide.md) · [빌드 방법](docs/build.md) · [검증 결과](docs/validation.md) · [전반적 개선 정리](docs/improvements.md) · [0.7 피드백 남기기](docs/feedback.md)
 
 ![Windows 독립 앱에서 상단 2와 4에 민트색 선이 켜지고 하단 박자가 SWING으로 설정된 모습](docs/windows-0.7.png)
 
@@ -58,20 +58,20 @@
 
 Scarlett Solo 4세대에서 **48kHz·64샘플 ASIO**로 연주한 사용자는 모니터 지연이 더 이상 느껴지지 않는다고 보고했습니다. 해당 세션의 드라이버 보고값은 입출력 합계 **7.875ms**였습니다. 실제 왕복 시간은 장치와 설정에 따라 달라지며, 채점 보정은 들리는 소리의 지연을 줄이지 않습니다.
 
-[초기 연주자 평가](https://github.com/beomsangkim/BeatVernier/blob/3ecb4fde860ba7177b781a95ddb89f6b3869e234/docs/evaluation.md) · [UI 개편 피드백과 후속 진행](docs/supervisor-feedback.md)
+[초기 연주자 평가](https://github.com/beomsangkim/BeatVernier/blob/3ecb4fde860ba7177b781a95ddb89f6b3869e234/docs/evaluation.md) · [UI 개편 피드백과 후속 진행](docs/supervisor-feedback.md) · [전반적 개선 정리](docs/improvements.md)
 
 ## 기술과 검증
 
 - [C++20 분석 코어](Timing.h)는 기준점에서 각 박의 샘플 위치를 직접 계산합니다. [타점 검출기](Onset.h)는 저음과 320Hz 고역 통과 경로에서 어택을 찾고 중복 집계를 억제합니다.
 - [클릭 엔진](Playback.h)과 [DAW 동기화](Reference.h)는 동일한 박자 기준을 사용합니다. Windows VST3는 클릭을 섞기 전에 원음을 분석하며 호스트에 추가 지연 0샘플을 보고합니다.
-- [640×360 픽셀 화면](ui/PixelView.h)은 16색과 내장 글꼴을 사용합니다. 이번 MinGW 빌드의 실행 파일은 약 348KiB, Windows VST3 모듈은 약 281KiB입니다. 압축 전 크기이며 문서와 라이선스는 제외했습니다.
-- [검증 기록](docs/validation.md)에 합성 신호, 가상 호스트, 실제 연주 피드백을 구분했습니다. 실제 연주에서의 누락률과 중복 검출률은 아직 측정하지 않았습니다.
+- [640×360 픽셀 화면](ui/PixelView.h)은 16색과 내장 글꼴을 사용합니다. 최근 MinGW 빌드(`MinSizeRel`)의 실행 파일은 약 397KiB(406,016B), Windows VST3 모듈은 약 321KiB(328,192B)입니다. 압축 전 크기이며 문서와 라이선스는 제외했습니다.
+- [검증 기록](docs/validation.md)에 합성 신호, 가상 호스트, 실제 연주 피드백을 구분했습니다. 외부 공개 **IDMT-SMT-Bass-Single-Track**(17트랙, 948타) 실연주 DI 벤치마크에서 −6 dBFS F1을 `92.05% → 96.89%`(오검출 `152 → 47`)로 개선했으며, 세션 결과 내보내기(`CSV`/`MD`/`TXT`/`AI 복사`)를 전 플랫폼에 반영했습니다.
 
 ## 다음 개발 순서
 
-1. 핑거·고스트 노트·슬랩·뮤트가 섞인 실제 DI 녹음과 수동으로 표시한 타점을 비교해 누락과 추가 검출을 따로 셉니다.
-2. Windows와 Mac에서 같은 오인페로 모니터링, 클릭, 왕복 지연을 비교합니다. REAPER에서는 0.7 상단 박 선택과 보조 출력을 확인합니다.
-3. 연주자 피드백을 바탕으로 스윙 비율 조절, 의도적으로 앞서거나 늦게 치는 연습, DAW 프로젝트 설정 저장의 우선순위를 정합니다.
+1. Windows Scarlett Solo 등 실물 오인페에서 개선된 검출기·루프백 보정 체감, REAPER 0.7 상단 박 선택/보조 출력, macOS 실기 권한·내보내기를 확인합니다.
+2. VST3 프로젝트 상태 저장(`getState`/`setState`)과 슬랩 썸(`ST`) 연타 검출 보강을 우선 진행합니다.
+3. 연주자 피드백을 바탕으로 스윙 비율 조절, 의도적으로 앞서거나 늦게 치는 목표선(Pocket Target), macOS 플러그인(AU/VST3) 검토를 이어갑니다.
 
 **테스트에 참여하려면** [짧은 연습 과제와 피드백 양식](docs/feedback.md)을 사용하세요. Windows 독립 앱은 Mark(F8)와 Open logs(F9)를 지원합니다. 원음은 저장하지 않으며 로그는 자동 전송되지 않습니다.
 
