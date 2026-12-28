@@ -11,7 +11,7 @@
 #include <vector>
 
 #ifndef BV_VERSION
-#define BV_VERSION "1.0.0-rc1"
+#define BV_VERSION "1.0.0-rc2"
 #endif
 
 namespace bv {

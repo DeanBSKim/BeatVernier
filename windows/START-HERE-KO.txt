@@ -1,4 +1,4 @@
-BeatVernier 1.0.0-rc1  |  Windows 10·11 x64 독립 실행 테스트
+BeatVernier 1.0.0-rc2  |  Windows 10·11 x64 독립 실행 테스트
 
 1.0 RC1 연습 설정
 - 설정 → 오디오 → ANALYSIS에서 베이스가 들어오는 CH1 또는 CH2를 고릅니다.

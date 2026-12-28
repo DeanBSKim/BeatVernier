@@ -1,4 +1,4 @@
-BeatVernier 1.0.0-rc1  |  Windows x64 VST3 시험판
+BeatVernier 1.0.0-rc2  |  Windows x64 VST3 시험판
 
 Windows x64 DAW용 VST3 설치
 1. DAW와 BeatVernier.exe를 종료하고 ZIP 전체를 풉니다.
