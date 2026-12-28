@@ -1,6 +1,6 @@
 # BeatVernier
 
-[한국어](README.md) · **English** · **1.0 RC1** · Release candidate
+[한국어](README.md) · **English** · **1.0 RC2** · Release candidate
 
 See how early or late each bass note lands as you play. **−12 ms** means you played 12 milliseconds early. **+8 ms** means you played 8 milliseconds late.
 
@@ -12,7 +12,11 @@ Choose which beats you hear and how finely BeatVernier measures your playing. Tr
 
 ## Your first practice session
 
-**These steps use the Windows standalone app.** Extract the entire Windows package and run `BeatVernier.exe`. GitHub’s **Code → Download ZIP** contains source code. To build it yourself, see the [build commands](docs/build.md).
+**Windows 10 or 11 x64** · Close your DAW, run `BeatVernier-Setup.exe` and select **English**. The standalone app and VST3 are checked by default. The desktop shortcut is optional. Launch BeatVernier from Start.
+
+**macOS 12+** · Open `BeatVernier.dmg` on Intel or Apple Silicon. Drag the app to Applications. In Finder, press Shift-Command-G and copy the plug-in to `~/Library/Audio/Plug-Ins/VST3`. Create the folder if necessary. [Installation guide](macos/Install.txt)
+
+Windows code signing and Apple notarization are pending. Your OS may block this test build. GitHub’s **Code → Download ZIP** contains [source code](docs/build.md).
 
 1. **Choose your input.** In Setup → Audio, select **DI** and the channel your bass is plugged into. For a laptop microphone, choose **MIC**.
 2. **Check your sound.** Connect wired headphones and turn the volume down. To hear your bass through the app, select its input under **Monitor** and turn off Direct Monitor on your interface.
@@ -23,10 +27,10 @@ Choose which beats you hear and how finely BeatVernier measures your playing. Tr
 
 ## Practice in your DAW
 
-The **Windows x64 plug-in** is designed for DAWs that load **VST3 audio effects**. Plug-in scanning and monitoring vary by host. Compatibility has not been verified in every DAW.
+Your Windows x64 or macOS DAW must support **VST3 audio effects**. AU for Logic Pro and GarageBand is not included.
 
-1. Close your DAW and run `Install-VST3.cmd` from the extracted Windows VST3 package. Reopen your DAW and rescan for plug-ins.
-2. Insert **BeatVernier** or **BeatVernier Click** as an effect on your bass audio track. Enable input monitoring and arm the track if required. Keep the plug-in window open while practicing.
+1. Install the VST3 as described above. Reopen your DAW and rescan for plug-ins.
+2. Insert **BeatVernier** as an effect on your bass audio track. Enable input monitoring and arm the track if required. Keep the plug-in window open while practicing.
 3. **To play along with a song**, choose **DAW** and start playback. Scoring uses the tempo and musical position supplied by your DAW.
 4. **To use the internal metronome**, press **+ CLICK**. This also works with playback stopped if your DAW continues processing audio on the track.
 
@@ -37,9 +41,9 @@ In REAPER, open Preferences → Plug-ins → VST → Edit path list → Add. Add
 
 </details>
 
-Both plug-ins include a click. For existing projects, install the edition you originally used. **Turn off the internal click before recording the track output or rendering in real time.** It can be audible in the result.
+RC2 includes **BeatVernier** with its own click. Keep the separate **BeatVernier Click** plug-in if older projects use it. **Turn off the internal click before recording the track output or rendering in real time.** It can be audible in the result.
 
-**Other platforms** · On macOS 12 or later, install Xcode Command Line Tools and run `bash macos/build.command` from the repository root. Select your interface as the default input and allow microphone access. On Linux, see the [standalone, CLAP and VST3 build commands](docs/build.md). The Linux standalone provides a visual beat.
+On Linux, see the [standalone, CLAP and VST3 build commands](docs/build.md).
 
 ## Try a different exercise
 
@@ -60,7 +64,7 @@ Save [trends.html](tools/trends.html) locally, open it in a browser and select m
 
 ## Development and testing
 
-BeatVernier started as a way to check a note’s timing without stopping to zoom in on a waveform. RC1 still needs hands-on testing with Windows audio interfaces, VST3 hosts and Mac hardware.
+BeatVernier started as a way to check a note’s timing without stopping to zoom in on a waveform. RC2 still needs hands-on testing with Windows audio interfaces, VST3 hosts and Mac hardware.
 
 <details>
 <summary>Implementation, tests and credits</summary>

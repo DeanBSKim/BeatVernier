@@ -1,6 +1,6 @@
 # BeatVernier
 
-**한국어** · [English](README.en.md) · **1.0 RC1** · 출시 후보판
+**한국어** · [English](README.en.md) · **1.0 RC2** · 출시 후보판
 
 베이스를 치면서 각 음이 박보다 얼마나 빠르거나 늦었는지 바로 확인하세요. **−12 ms**면 기준보다 12밀리초 먼저, **+8 ms**면 8밀리초 늦게 연주했다는 뜻입니다.
 
@@ -12,7 +12,11 @@
 
 ## 처음 연습하기
 
-**Windows 독립 앱 기준입니다.** 패키지가 있다면 압축을 모두 풀고 `BeatVernier.exe`를 실행하세요. GitHub의 **Code → Download ZIP**에는 소스가 들어 있습니다. 실행 파일이 없다면 [빌드 안내](docs/build.md)를 참고하세요.
+**Windows 10·11 x64** · DAW를 닫고 `BeatVernier-Setup.exe`를 실행하세요. 독립 앱과 VST3가 기본 선택됩니다. 바탕 화면 바로가기는 선택 사항입니다. **English**를 누르면 선택을 유지한 채 영어로 전환합니다. 설치 후 시작 메뉴에서 BeatVernier를 여세요.
+
+**macOS 12 이상** · Intel과 Apple Silicon 모두 `BeatVernier.dmg`를 엽니다. 앱은 Applications로, 플러그인은 Finder에서 ⇧⌘G로 연 `~/Library/Audio/Plug-Ins/VST3` 폴더로 복사하세요. 폴더가 없으면 직접 만드세요. [한영 설치 안내](macos/Install.txt)
+
+RC2는 Windows 코드 서명과 Apple 공증 전 시험판으로, 운영체제가 실행을 제한할 수 있습니다. GitHub의 **Code → Download ZIP**은 [소스 코드](docs/build.md)입니다.
 
 1. **입력을 고릅니다.** 설정 → 오디오에서 베이스를 오디오 인터페이스에 연결했다면 **DI**와 해당 입력 채널을, 노트북 마이크를 쓴다면 **MIC**를 선택하세요.
 2. **소리를 확인합니다.** 유선 헤드폰을 연결하고 볼륨을 낮추세요. 앱에서 베이스를 들으려면 **Monitor**에서 연결한 입력을 고르고 인터페이스의 Direct Monitor를 끄세요.
@@ -23,10 +27,10 @@
 
 ## DAW에서 연습하기
 
-**Windows x64에서 VST3 오디오 이펙트를 지원하는 DAW**에 설치할 수 있습니다. DAW마다 플러그인 검색과 입력 모니터링 방식이 다르며, 모든 제품에서 동작을 확인한 것은 아닙니다.
+Windows x64와 macOS에서 **VST3 오디오 이펙트**를 지원하는 DAW가 필요합니다. Logic Pro와 GarageBand용 AU는 포함하지 않습니다.
 
-1. DAW를 닫고 Windows VST3 패키지의 `Install-VST3.cmd`를 실행하세요. DAW를 다시 열고 플러그인을 검색합니다.
-2. 베이스를 연결한 오디오 트랙의 **이펙트 슬롯**에 **BeatVernier** 또는 **BeatVernier Click**을 추가하세요. 입력 모니터링을 켜고 필요하면 녹음 대기도 켭니다. 연습 중에는 플러그인 창을 열어 두세요.
+1. 위 설치 안내대로 VST3를 설치한 뒤 DAW를 다시 열어 플러그인을 검색하세요.
+2. 베이스를 연결한 오디오 트랙의 **이펙트 슬롯**에 **BeatVernier**를 추가하세요. 입력 모니터링을 켜고 필요하면 녹음 대기도 켭니다. 연습 중에는 플러그인 창을 열어 두세요.
 3. **곡에 맞춰 연습**하려면 **DAW** 모드에서 프로젝트를 재생하세요. DAW가 보내는 템포와 재생 위치를 기준으로 판정합니다.
 4. **자체 클릭으로 연습**하려면 하단 **+ CLICK**을 누르세요. 프로젝트가 정지한 상태에서도 DAW가 트랙 오디오를 계속 처리하면 클릭이 들립니다.
 
@@ -37,7 +41,7 @@ REAPER에서 Ctrl+P → Plug-ins → VST → Edit path list → Add로 `%LOCALAP
 
 </details>
 
-두 플러그인 모두 자체 클릭을 지원합니다. 기존 프로젝트에는 원래 쓰던 이름의 플러그인을 설치하세요. **실시간 녹음이나 렌더 전에는 자체 클릭을 끄세요.** 트랙 출력에 클릭이 섞일 수 있습니다.
+RC2에는 자체 클릭이 있는 **BeatVernier** 하나가 들어 있습니다. 기존 프로젝트에서 **BeatVernier Click**을 사용했다면 그 플러그인도 유지하세요. **실시간 녹음이나 렌더 전에는 자체 클릭을 끄세요.** 트랙 출력에 클릭이 섞일 수 있습니다.
 
 [Windows 소리 설정](windows/START-HERE-KO.txt) · [VST3 설치와 출력 설정](windows/VST3-KO.txt) · [Click 설치](windows/Click-KO.txt) · [macOS 독립 앱](macos/README-KO.md) · [Linux 빌드](docs/build.md)
 
