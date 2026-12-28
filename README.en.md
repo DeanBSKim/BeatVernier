@@ -73,7 +73,7 @@ The [C++20 analysis engine](Timing.h) compares detected note onsets with the tim
 
 [Design and benchmark notes in Korean](docs/background.md) · [Test results in Korean](docs/validation.md) · [Build commands](docs/build.md) · [Dependencies](cmake/Dependencies.cmake)
 
-Thanks to Jakob Abeßer and Fraunhofer IDMT for publishing the [IDMT-SMT-Bass-Single-Track dataset](https://doi.org/10.5281/zenodo.7544099) used to evaluate bass onset detection. The recordings and annotations are not redistributed.
+Thanks to Jakob Abeßer and Fraunhofer IDMT for publishing the [IDMT-SMT-Bass-Single-Track dataset](https://doi.org/10.5281/zenodo.7544099), and to Hegel Pedroza et al. for publishing [Guitar-TECHS](https://zenodo.org/records/14963133) (ICASSP 2025, `CC BY 4.0`), used to evaluate bass and electric guitar onset detection. The recordings and annotations are not redistributed.
 
 </details>
 

@@ -73,7 +73,7 @@ C++20으로 만든 [분석 코어](Timing.h)가 입력에서 음의 시작점을
 
 [개발 배경과 검출기 평가](docs/background.md) · [버전별 검증 결과](docs/validation.md) · [소스 빌드](docs/build.md) · [의존성](cmake/Dependencies.cmake)
 
-실연주 검증에 사용한 [IDMT-SMT-Bass-Single-Track](https://doi.org/10.5281/zenodo.7544099)을 공개해 주신 Jakob Abeßer와 Fraunhofer IDMT 연구진께 감사드립니다. 원본 녹음과 주석은 배포하지 않습니다.
+실연주 검증에 사용한 [IDMT-SMT-Bass-Single-Track](https://doi.org/10.5281/zenodo.7544099)(Jakob Abeßer, Fraunhofer IDMT)과 [Guitar-TECHS](https://zenodo.org/records/14963133)(Hegel Pedroza 외, ICASSP 2025, `CC BY 4.0`)를 공개해 주신 연구진께 감사드립니다. 원본 녹음과 주석은 배포하지 않습니다.
 
 </details>
 

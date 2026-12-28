@@ -63,7 +63,7 @@ VST3 오디오 이펙트를 지원하는 Windows x64 DAW에서 [BeatVernier](../
 
 선택 옵션으로 `--gate <dB>`(−60~−6, 기본 −36), `--window <ms>` 또는 `--window <early,late>`(기본 `−10,10`), `--seconds`(초 단위 라벨 입력), `--quiet`(표준 출력 CSV 생략)를 줄 수 있다. 선택 사항인 라벨 파일에는 파일 시작부터 각 어택까지의 밀리초(또는 `--seconds` 지정 시 초)를 오름차순으로 한 줄에 하나씩 쓴다. 허용 창 안에서 가장 가까운 미매칭 검출과 1:1로 짝지어 `precision`/`recall`/`f1`/`mean_ms`/`median_ms`/`sd_ms`/`max_error_ms`를 `stderr`로 출력한다. 종료 코드 0은 일치 또는 검출 전용, 1은 개수나 타이밍 차이, 2는 파일이나 인자 오류다.
 
-외부 공개 데이터셋 IDMT-SMT-Bass-Single-Track(CC BY-NC-ND 4.0)을 별도로 내려받은 경우 `python3 tools/bench_idmt.py <IDMT-SMT-BASS-SINGLE-TRACKS>`로 17트랙(RAW, −12 dBFS, −6 dBFS)과 주법별 재현율을 한 번에 재현할 수 있다.
+외부 공개 데이터셋 IDMT-SMT-Bass-Single-Track(CC BY-NC-ND 4.0)을 별도로 내려받은 경우 `python3 tools/bench_idmt.py <IDMT-SMT-BASS-SINGLE-TRACKS>`로 17트랙(RAW, −12 dBFS, −6 dBFS)과 주법별 재현율을 한 번에 재현할 수 있다. 일렉기타 DI·앰프 마이크 데이터셋 Guitar-TECHS(CC BY 4.0)를 별도로 내려받은 경우 `python3 tools/bench_guitar_techs.py <GUITAR-TECHS-DIR>`로 `P1_scales`, `P1_techniques`, `P3_music` 결과를 재현할 수 있다.
 
 ## 장비 없이 시작하기
 
