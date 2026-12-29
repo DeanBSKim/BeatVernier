@@ -13,7 +13,7 @@ class OnsetDetector {
   struct Channel {
     float bass = 0;
     bool aboveGate = false, possibleNull = false;
-    std::array<float, 2> first{}, second{};
+    std::array<float, 2> first{}, second{}, pickFirst{}, pickSecond{};
   } channels[2];
 
   struct Band {
@@ -54,7 +54,7 @@ class OnsetDetector {
       if (candidate < 0) candidate = now;
       return value >= limit ? candidate : -1;
     }
-  } wide, transient;
+  } wide, transient, pick;
 
   int lookback = 0, window = 0, remaining = 0, strongWindow = 0;
   unsigned index = 0;
@@ -76,7 +76,7 @@ class OnsetDetector {
       if (std::abs(z[1]) < 1e-20f) z[1] = 0;
       return y;
     }
-  } hp1{}, hp2{};
+  } hp1{}, hp2{}, pickHp1{}, pickHp2{};
 
   static float filter(float x, float& state, float coefficient) {
     state += coefficient * (x - state);
@@ -97,6 +97,11 @@ public:
     const float k = std::tan(std::numbers::pi_v<float> * 320.f / hz);
     hp1.setup(k, 1.847759f);
     hp2.setup(k, 0.765367f);
+    // High-frequency pick-attack path (~1.8 kHz) used only while >320 Hz sustain
+    // masks the mid/high band (e.g. ringing electric guitar strings).
+    const float kp = std::tan(std::numbers::pi_v<float> * std::min(1800.f, 0.35f * hz) / hz);
+    pickHp1.setup(kp, 1.847759f);
+    pickHp2.setup(kp, 0.765367f);
     lookback = hz / 500;
     strongWindow = std::max(1, hz / 250);
     peakDecay = std::exp(-1.f / (1.5f * hz));
@@ -109,11 +114,12 @@ public:
     if (!remaining) {
       wide.advance(index, 1.15f);
       transient.advance(index, 1.60f);
+      pick.advance(index, 1.50f);
       index = (index + 1) % wide.peaks.size();
       remaining = window;
     }
     --remaining;
-    float level = 0, edge = 0;
+    float level = 0, edge = 0, spark = 0;
     bool recovered = false;
     bool blocked = now < nextAllowed;
     // Allow separated, high-contrast thumb attacks after 50 ms.
@@ -127,6 +133,7 @@ public:
     const float strongGate = std::max(gate, 0.16f * recentPeak);
     const float wideGate = std::max(gate, 0.12f * recentPeak);
     const float transientGate = std::max(gate, 0.05f * recentPeak);
+    const float pickGate = std::max(gate, 0.06f * recentPeak);
     float sampleMax = 0;
     for (int ch = 0; ch < std::min(count, 2); ++ch) {
       float x = static_cast<float>(in[ch][i]);
@@ -138,6 +145,7 @@ public:
       auto& channel = channels[ch];
       const float low = filter(x, channel.bass, lowpass);
       const float high = hp2.step(hp1.step(x, channel.first), channel.second);
+      const float ultra = pickHp2.step(pickHp1.step(x, channel.pickFirst), channel.pickSecond);
       // A cut to silence also excites the filters. Only accept an edge
       // cancelled by opposite polarity if this channel rebounds immediately.
       const bool wasAbove = channel.aboveGate;
@@ -152,6 +160,7 @@ public:
         if (ax > 0.05f * gate) {
           wide.current = std::max(wide.current, std::abs(x - 0.75f * low));
           transient.current = std::max(transient.current, std::abs(high));
+          pick.current = std::max(pick.current, std::abs(ultra));
         }
         channel.possibleNull = wasAbove && finite && !blocked && transient.armed &&
           std::abs(high) >= transient.threshold(transientGate);
@@ -159,22 +168,30 @@ public:
       }
       level = std::max(level, std::abs(x - 0.75f * low));
       edge = std::max(edge, std::abs(high));
+      spark = std::max(spark, std::abs(ultra));
     }
     if (separated && sampleMax >= std::max(2*gate, .6f*recentPeak) &&
         edge >= transient.threshold(transientGate)) blocked=false;
     if (sampleMax > recentPeak) recentPeak = sampleMax;
     const auto broadAt = wide.update(level, wideGate, follow, now, blocked);
     const auto edgeAt = transient.update(edge, transientGate, follow, now, blocked);
+    // Engage the 1.8 kHz pick band only when >320 Hz sustain is high relative to
+    // broadband sustain, preserving bass rejection without a Bass/Guitar mode switch.
+    const bool highSustain = transient.background >= 0.45f * wide.background &&
+                             transient.sustained >= 0.10f * recentPeak;
+    const auto rawPickAt = pick.update(spark, pickGate, follow, now, blocked);
+    const auto pickAt = highSustain ? rawPickAt : -1;
     // Keep the raw-gate check at 1 ms for polarity cancellation. Use a 4 ms
     // strong-level window so 31 Hz low-B zero crossings do not block transients.
-    if (!recovered && broadAt < 0 && edgeAt < 0) return -1;
+    if (!recovered && broadAt < 0 && edgeAt < 0 && pickAt < 0) return -1;
     if (blocked || lastAbove < 0 || now - lastAbove > lookback / 2 ||
         lastStrong < 0 || now - lastStrong > strongWindow) return -1;
-    wide.armed = transient.armed = false;
-    wide.candidate = transient.candidate = -1;
+    wide.armed = transient.armed = pick.armed = false;
+    wide.candidate = transient.candidate = pick.candidate = -1;
     nextAllowed = now + holdoff;
     if (recovered) return now - 1;
-    return std::max(edgeAt >= 0 ? edgeAt : broadAt, now - lookback);
+    const auto bestAt = pickAt >= 0 ? pickAt : (edgeAt >= 0 ? edgeAt : broadAt);
+    return std::max(bestAt, now - lookback);
   }
 };
 } // namespace bv

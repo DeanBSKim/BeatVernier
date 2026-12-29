@@ -220,6 +220,75 @@ void dynamicFloor() {
     CHECK(hits == 2);
   }
 }
+
+void guitarHighSustain() {
+  for (int hz : {44100, 48000, 96000}) {
+    const int n = int(0.6 * hz);
+    const int at = int(0.25 * hz);
+    auto run = [&](const std::vector<float>& buf, std::int64_t* secondAt = nullptr) {
+      bv::Analyzer a;
+      a.reset(hz, {120, 4, -36, bv::Mode::Internal});
+      int hits = 0;
+      for (int i = 0; i < int(buf.size()); i += 128) {
+        float* in[]{const_cast<float*>(buf.data()) + i};
+        a.process(in, 1, std::min(128, int(buf.size()) - i), [&](bv::Hit h) {
+          if (hits == 1 && secondAt) *secondAt = h.sample;
+          ++hits;
+        });
+      }
+      return hits;
+    };
+
+    // 1) Ringing guitar sustain (>320 Hz) alone must emit only the initial hit.
+    std::vector<float> sustain(n);
+    for (int i = 0; i < n; ++i) {
+      const double t = double(i) / hz;
+      const double env = std::exp(-0.5 * t);
+      sustain[i] = float(env * (0.14 * std::sin(2 * std::numbers::pi * 440.0 * t) +
+                                0.14 * std::sin(2 * std::numbers::pi * 659.0 * t)));
+    }
+    CHECK(run(sustain) == 1);
+
+    // 2) Same >320 Hz sustain with a sharp 2.6 kHz pick transient + soft 523 Hz note at 0.25 s.
+    std::vector<float> picked = sustain;
+    for (int i = at; i < n; ++i) {
+      const double t2 = double(i - at) / hz;
+      const double click = 0.08 * std::exp(-t2 / 0.0025) * std::sin(2 * std::numbers::pi * 2600.0 * t2);
+      const double tone = 0.08 * std::exp(-1.5 * t2) * std::sin(2 * std::numbers::pi * 523.0 * t2);
+      picked[i] += float(click + tone);
+    }
+    std::int64_t secondSample = -1;
+    CHECK(run(picked, &secondSample) == 2);
+    CHECK(std::abs(secondSample - at) * 1000.0 / hz <= 3.0);
+
+    // 3) Low bass sustain (41.2 Hz) + smooth 2.6 kHz fret-rub burst must stay rejected.
+    std::vector<float> bass(n);
+    for (int i = 0; i < n; ++i) {
+      const double t = double(i) / hz;
+      bass[i] = float(0.40 * std::exp(-0.5 * t) * std::sin(2 * std::numbers::pi * 41.2 * t));
+    }
+    const int rubLen = int(0.02 * hz);
+    for (int i = 0; i < rubLen && at + i < n; ++i) {
+      const double t2 = double(i) / hz;
+      bass[at + i] += float(0.015 * std::sin(std::numbers::pi * t2 / 0.02) *
+                            std::sin(2 * std::numbers::pi * 2600.0 * t2));
+    }
+    CHECK(run(bass) == 1);
+  }
+
+  // 4) Low sample rate stability (8 kHz clamps pick HPF safely below Nyquist).
+  std::vector<float> lowRate(8000, 0.f);
+  lowRate[100] = 0.4f;
+  lowRate[4100] = 0.4f;
+  bv::Analyzer a;
+  a.reset(8000, {120, 4, -36, bv::Mode::Internal});
+  int hits = 0;
+  for (int i = 0; i < int(lowRate.size()); i += 128) {
+    float* in[]{lowRate.data() + i};
+    a.process(in, 1, std::min(128, int(lowRate.size()) - i), [&](bv::Hit) { ++hits; });
+  }
+  CHECK(hits == 2);
+}
 }
 
 int main() {
@@ -232,4 +301,5 @@ int main() {
   boundary();
   harmonics();
   dynamicFloor();
+  guitarHighSustain();
 }

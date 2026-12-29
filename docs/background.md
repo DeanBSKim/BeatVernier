@@ -62,11 +62,13 @@ Scarlett Solo 4세대에서 **48kHz·64샘플 ASIO**로 연주한 사용자는 �
 
 ## 일렉기타 실연주 검증 및 감사의 말 (Guitar-TECHS)
 
-`1.0.0-rc2`(`3ebfa59`)에서 외부 공개 **Guitar-TECHS** 데이터셋(`P1_scales`, `P1_techniques`, `P3_music`, DI 및 앰프 마이크)으로 일렉기타 환경의 실연주 성능을 추가 검증했습니다. 원본 녹음과 MIDI는 저장소에 포함하지 않으며, [`tools/bench_guitar_techs.py`](../tools/bench_guitar_techs.py)로 재현할 수 있습니다.
+`1.0.0-rc2`에서 외부 공개 **Guitar-TECHS** 데이터셋(`P1_scales`, `P1_techniques`, `P3_music`, DI 및 앰프 마이크)으로 일렉기타 성능을 검증하고, 별도 모드 전환 없이 동작하는 **조건부 1.8 kHz 피킹 대역**을 [`Onset.h`](../Onset.h)에 추가했습니다. 원본 녹음과 MIDI는 저장소에 포함하지 않으며, [`tools/bench_guitar_techs.py`](../tools/bench_guitar_techs.py)로 재현할 수 있습니다.
 
-- **120 BPM 스케일(`P1_scales`, 12키):** MIDI 피치 변환기 글리치를 병합(`m120, -110..+75 ms`)했을 때 DI F1 **`95.60%`**(Rec `98.9%`, 4분음표 IOI 중앙값 `498.23 ms`), 앰프 마이크 F1 **`96.80%`**(Rec `98.7%`). 개선 전(`213a01f`) 대비 오검출이 DI `486 → 262`, 앰프 마이크 `299 → 170`으로 크게 줄었습니다.
-- **주법(`P1_techniques`, 5종):** `PalmMute` F1 **`99.28%`**(FP `0`), `Vibrato` **`97.78%`**, `PinchHarmonics` **`95.95%`**, `Harmonics` **`87.27%`**(FP `0`). `Bendings`는 피치 변환 MIDI가 반음 변화마다 추가 노트를 기록하나 검출기는 실제 피킹만 포착했습니다.
-- **자유 실전 연주(`P3_music`, 12곡):** Precision **`93.4%`**(FP `51`)로 오검출은 적지만, 일렉기타 기음(82~660+ Hz)이 320 Hz 고역 필터를 그대로 통과해 앞 음의 여음이 다음 아르페지오 어택을 가리는 베이스 특화 설계의 트레이드오프로 Recall이 **`46.7%`**(DI) / **`46.4%`**(앰프)에 머물렀습니다. 세부 수치는 [검증 결과](validation.md)에서 확인할 수 있습니다.
+- **조건부 동작:** `320 Hz` 이상 서스테인이 광대역 대비 크게 남아 있을 때(`transient.background >= 0.45 * wide.background && transient.sustained >= 0.10 * recentPeak`)만 1.8 kHz 4차 HPF 피킹 경로가 자동 개입해, 저음역 베이스의 오검출 방어를 해치지 않습니다.
+- **베이스(IDMT-SMT-Bass) 유지:** `RAW` `98.68%`, `−12 dBFS` `97.20%`, `−6 dBFS` `96.79%`(`PK` `162/162` 100%).
+- **120 BPM 스케일(`P1_scales`, 12키, `dedup`):** DI F1 **`95.25%`**(Rec `98.9%`, IOI 중앙값 `498.00 ms`), 앰프 마이크 F1 **`96.35%`**(Rec `98.7%`).
+- **주법(`P1_techniques`, 5종):** 2밴드 RC2와 동일하게 `PalmMute` F1 **`99.28%`**(FP `0`), `Vibrato` **`97.78%`**, `PinchHarmonics` **`95.95%`**, `Harmonics` **`87.27%`**(FP `0`).
+- **자유 실전 연주(`P3_music`, 12곡):** DI `716 → 784타`(F1 **`62.26% → 65.88%`**, +3.62%p), 앰프 마이크 `712 → 766타`(F1 **`61.91% → 64.81%`**, +2.90%p). 세부 비교 표는 [검증 결과](validation.md)에서 확인할 수 있습니다.
 
 실제 일렉기타 DI·앰프 마이크 녹음과 주법별 주석을 `CC BY 4.0`으로 공개해 주셔서 실기 테스트에 앞선 객관적 검증을 가능하게 해 주신 **Hegel Pedroza, Termeh Taheri, Wallace Abreu, Ryan M. Corey, Iran R. Roman** 연구진께 진심으로 감사드립니다.
 
