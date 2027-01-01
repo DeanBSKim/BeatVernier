@@ -1,6 +1,6 @@
 # BeatVernier
 
-[한국어](README.md) · **English** · **1.0 RC2** · Release candidate
+[한국어](README.md) · **English** · **1.0**
 
 BeatVernier is a practice tool for bass players. Play a note and it shows how early or late you were. There is a standalone app and a VST3 plug-in for Windows and macOS, plus Linux builds.
 
@@ -14,17 +14,17 @@ BeatVernier is a practice tool for bass players. Play a note and it shows how ea
 
 ## Install
 
-Download **1.0 RC2** from [GitHub Releases](https://github.com/beomsangkim/BeatVernier/releases). GitHub’s **Code → Download ZIP** contains [source code](docs/build.md).
+Download **1.0** from [GitHub Releases](https://github.com/beomsangkim/BeatVernier/releases). GitHub’s **Code → Download ZIP** contains [source code](docs/build.md).
 
 | System | How |
 |---|---|
-| Windows 10 or 11, x64 | Close your DAW, run `BeatVernier-Setup.exe` and select **English**. The standalone app and VST3 are checked by default. The desktop shortcut is optional. Launch BeatVernier from Start. |
+| Windows 10 or 11, x64 | Close your DAW, run `BeatVernier-Setup.exe` and select **English**. The standalone app and VST3 are checked by default. Clear **Create a desktop shortcut** if you don’t want an icon on your desktop. Launch BeatVernier from Start. |
 | macOS 12 or later (Intel · Apple Silicon) | Open `BeatVernier.dmg`. Drag `BeatVernier.app` to Applications. In Finder, press Shift-Command-G and copy `BeatVernier.vst3` to `~/Library/Audio/Plug-Ins/VST3` (create the folder if missing). [Installation guide](macos/Install.txt) |
 | Linux, x86-64 | Download the Linux archive from Releases or build the [standalone app, CLAP or VST3](docs/build.md). The standalone app shows the beat on screen only. |
 
 If you downloaded the portable Windows ZIP, extract all of it and run `BeatVernier.exe`.
 
-Windows code signing and Apple notarization are pending, so your OS may block this test build. Testing across audio interfaces, DAWs and real Macs is still in progress. If something breaks, please [open an issue](https://github.com/beomsangkim/BeatVernier/issues/new).
+Windows code signing and Apple notarization are pending, so your OS may block the app. Testing across audio interfaces, DAWs and real Macs is still in progress. If something breaks, please [open an issue](https://github.com/beomsangkim/BeatVernier/issues/new).
 
 ## Your first practice session
 

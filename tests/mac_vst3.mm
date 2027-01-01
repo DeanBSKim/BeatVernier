@@ -4,6 +4,7 @@
 #include <pluginterfaces/vst/ivsteditcontroller.h>
 #include <pluginterfaces/vst/ivstaudioprocessor.h>
 #include <cassert>
+#include <cstring>
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 int main(int argc,char** argv) {
@@ -12,6 +13,14 @@ int main(int argc,char** argv) {
     auto lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
     if (!lib) { fprintf(stderr,"%s\n",dlerror()); return 1; }
     auto factory=reinterpret_cast<IPluginFactory*(*)()>(dlsym(lib,"GetPluginFactory"))();
+    PFactoryInfo vendor{};
+    assert(factory && factory->getFactoryInfo(&vendor)==kResultOk && !std::strcmp(vendor.vendor,"BeatVernier"));
+    IPluginFactory2* extended=nullptr;
+    assert(factory->queryInterface(IPluginFactory2_iid,(void**)&extended)==kResultOk);
+    PClassInfo2 details{};
+    assert(extended->getClassInfo2(0,&details)==kResultOk);
+    assert(!std::strcmp(details.vendor,"BeatVernier") && !std::strcmp(details.version,"1.0"));
+    extended->release();
     PClassInfo info{};
     assert(factory->getClassInfo(0,&info)==kResultOk);
     IComponent* c=nullptr;

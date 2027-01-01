@@ -217,7 +217,7 @@ int main() {
       styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable|NSWindowStyleMaskMiniaturizable
       backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed=NO;
-    window.title=@"BeatVernier 1.0.0-rc2";
+    window.title=@"BeatVernier 1.0";
     window.contentMinSize=NSMakeSize(640,360);
     BeatView* view=[[BeatView alloc] initWithFrame:window.contentView.bounds];
     window.contentView=view;

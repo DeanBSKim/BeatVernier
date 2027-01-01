@@ -4,7 +4,7 @@ add_executable(BeatVernier-win WIN32 Main.cpp icon.rc AudioChoice.h Asio.h Captu
 target_include_directories(BeatVernier-win PRIVATE ..)
 target_compile_features(BeatVernier-win PRIVATE cxx_std_20)
 target_compile_definitions(BeatVernier-win PRIVATE UNICODE _UNICODE NOMINMAX APP_API
-  BV_PIXEL BV_VERSION="${PROJECT_VERSION}-rc2")
+  BV_PIXEL BV_VERSION="${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
 target_link_libraries(BeatVernier-win PRIVATE ole32 ksuser uuid gdi32 shell32 avrt advapi32)
 set_target_properties(BeatVernier-win PROPERTIES OUTPUT_NAME BeatVernier
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
@@ -48,7 +48,7 @@ if(BV_WINDOWS_VST3)
   function(configure_vst target)
     target_compile_features(${target} PRIVATE cxx_std_20)
     target_include_directories(${target} PRIVATE .. "${BV_VST3_SDK}")
-    target_compile_definitions(${target} PRIVATE UNICODE _UNICODE NOMINMAX BV_PIXEL VST3_API BV_VERSION="${PROJECT_VERSION}-rc2")
+    target_compile_definitions(${target} PRIVATE UNICODE _UNICODE NOMINMAX BV_PIXEL VST3_API BV_VERSION="${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
     if(MINGW)
       target_link_options(${target} PRIVATE -static $<$<CONFIG:MinSizeRel>:-s>)
     elseif(MSVC)

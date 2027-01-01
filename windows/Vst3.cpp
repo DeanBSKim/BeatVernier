@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
+#include "config.h"
 #include "HostTime.h"
 #include "Playback.h"
 #ifndef __APPLE__
@@ -544,24 +545,30 @@ IPlugView* Analyzer::createView(FIDString name) {
   return name && !std::strcmp(name,ViewType::kEditor)?new(std::nothrow) View(*this):nullptr;
 }
 
-class Factory final : public IPluginFactory {
+class Factory final : public IPluginFactory2 {
 public:
   tresult PLUGIN_API queryInterface(const TUID id,void** obj) override {
-    if (!matches(id,FUnknown_iid) && !matches(id,IPluginFactory_iid)) { *obj=nullptr; return kNoInterface; }
-    *obj=static_cast<IPluginFactory*>(this);
+    if (!matches(id,FUnknown_iid) && !matches(id,IPluginFactory_iid) && !matches(id,IPluginFactory2_iid)) { *obj=nullptr; return kNoInterface; }
+    *obj=static_cast<IPluginFactory2*>(this);
     addRef();
     return kResultOk;
   }
   uint32 PLUGIN_API addRef() override { return 1; }
   uint32 PLUGIN_API release() override { return 1; }
   tresult PLUGIN_API getFactoryInfo(PFactoryInfo* info) override {
-    *info=PFactoryInfo("beomsangkim","https://github.com/beomsangkim/BeatVernier","",0);
+    *info=PFactoryInfo(PLUG_MFR,"","",0);
     return kResultOk;
   }
   int32 PLUGIN_API countClasses() override { return 1; }
   tresult PLUGIN_API getClassInfo(int32 index,PClassInfo* info) override {
     if (index!=0) return kInvalidArgument;
     *info=PClassInfo(cid,PClassInfo::kManyInstances,kVstAudioEffectClass,effectName);
+    return kResultOk;
+  }
+  tresult PLUGIN_API getClassInfo2(int32 index,PClassInfo2* info) override {
+    if (index!=0 || !info) return kInvalidArgument;
+    *info=PClassInfo2(cid,PClassInfo::kManyInstances,kVstAudioEffectClass,effectName,0,
+                      VST3_SUBCATEGORY,PLUG_MFR,PLUG_VERSION_STR,kVstVersionString);
     return kResultOk;
   }
   tresult PLUGIN_API createInstance(FIDString cls,FIDString id,void** obj) override {

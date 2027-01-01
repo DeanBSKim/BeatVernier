@@ -9,10 +9,16 @@ SetCompressor /SOLID lzma
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\BeatVernier"
 !define VST "$LOCALAPPDATA\Programs\Common\VST3\BeatVernier.vst3\Contents\x86_64-win"
 Name "BeatVernier"
-Caption "BeatVernier Setup"
-BrandingText "BeatVernier 1.0 RC2"
+Caption "BeatVernier 1.0 Setup"
+BrandingText "BeatVernier 1.0"
 Icon bunny.ico
 UninstallIcon bunny.ico
+VIProductVersion "1.0.0.0"
+VIAddVersionKey "ProductName" "BeatVernier"
+VIAddVersionKey "FileDescription" "BeatVernier Setup"
+VIAddVersionKey "FileVersion" "1.0"
+VIAddVersionKey "ProductVersion" "1.0"
+VIAddVersionKey "LegalCopyright" "BeatVernier contributors"
 OutFile "${OUT}\BeatVernier-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\BeatVernier"
 AutoCloseWindow true
@@ -38,7 +44,7 @@ Var bmp
 Function .onInit
   StrCpy $wantApp 1
   StrCpy $wantVst 1
-  StrCpy $wantLink 0
+  StrCpy $wantLink 1
   StrCpy $english 0
 FunctionEnd
 
@@ -56,7 +62,7 @@ Function Setup
   SetCtlColors $1 0xf4f6f9 0x15171c
   CreateFont $2 "Segoe UI" 17 700
   SendMessage $1 ${WM_SETFONT} $2 1
-  ${NSD_CreateLabel} 67u 33u 151u 13u "VERSION 1.0 RC2    /    x64"
+  ${NSD_CreateLabel} 67u 33u 151u 13u "VERSION 1.0    /    x64"
   Pop $1
   SetCtlColors $1 0x4ad89d 0x15171c
   ${NSD_CreateButton} 199u 14u 60u 18u ""
@@ -76,6 +82,7 @@ Function Setup
   SetCtlColors $link 0xf4f6f9 0x15171c
   ${NSD_Check} $app
   ${NSD_Check} $vst
+  ${NSD_Check} $link
   ${NSD_OnClick} $app Changed
   ${NSD_OnClick} $vst Changed
   CreateFont $2 "Malgun Gothic" 9 400
@@ -107,7 +114,7 @@ Function Translate
     ${NSD_SetText} $head "설치할 구성 요소"
     ${NSD_SetText} $app "BeatVernier 독립 실행 앱"
     ${NSD_SetText} $vst "VST3 플러그인 (DAW용)"
-    ${NSD_SetText} $link "바탕 화면 바로가기"
+    ${NSD_SetText} $link "바탕화면에 아이콘 만들기"
     ${NSD_SetText} $0 "설치"
     ${NSD_SetText} $1 "취소"
   ${Else}
@@ -115,7 +122,7 @@ Function Translate
     ${NSD_SetText} $head "Choose components"
     ${NSD_SetText} $app "BeatVernier standalone app"
     ${NSD_SetText} $vst "VST3 plug-in for DAWs"
-    ${NSD_SetText} $link "Desktop shortcut"
+    ${NSD_SetText} $link "Create a desktop shortcut"
     ${NSD_SetText} $0 "Install"
     ${NSD_SetText} $1 "Cancel"
   ${EndIf}
@@ -168,7 +175,7 @@ Section
   File "${OUT}\licenses\*.txt"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "BeatVernier"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0.0-rc2"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 

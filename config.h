@@ -2,9 +2,9 @@
 
 #define PLUG_NAME "BeatVernier"
 #define PLUG_CLASS_NAME BeatVernier
-#define PLUG_MFR "beomsangkim"
+#define PLUG_MFR "BeatVernier"
 #define PLUG_VERSION_HEX 0x00010000
-#define PLUG_VERSION_STR "1.0.0-rc2"
+#define PLUG_VERSION_STR "1.0"
 #define PLUG_UNIQUE_ID 'BtVr'
 #define PLUG_MFR_ID 'BsKm'
 #define PLUG_URL_STR "https://github.com/beomsangkim/BeatVernier"
@@ -35,7 +35,7 @@
 #define VST3_SUBCATEGORY "Fx|Analyzer"
 #define CLAP_MANUAL_URL PLUG_URL_STR
 #define CLAP_SUPPORT_URL PLUG_URL_STR "/issues"
-#define CLAP_DESCRIPTION "Micro-timing analyzer prototype"
+#define CLAP_DESCRIPTION "Micro-timing analyzer"
 #define CLAP_FEATURES "audio-effect", "analyzer"
 #define APP_NUM_CHANNELS 2
 #define APP_N_VECTOR_WAIT 0
