@@ -2,76 +2,96 @@
 
 [한국어](README.md) · **English** · **1.0 RC2** · Release candidate
 
-See how early or late each bass note lands as you play. **−12 ms** means you played 12 milliseconds early. **+8 ms** means you played 8 milliseconds late.
+BeatVernier is a practice tool for bass players. Play a note and it shows how early or late you were. There is a standalone app and a VST3 plug-in for Windows and macOS, plus Linux builds.
 
-Choose which beats you hear and how finely BeatVernier measures your playing. Try hearing only beats 2 and 4 while checking your timing against a sixteenth-note grid.
+![BeatVernier demo view with the last eight notes plotted around the 0 ms line](docs/demo-en.png)
 
-![BeatVernier practice view with mint bars above beats 2 and 4](docs/windows-0.7.png)
+*The demo view built into the app. The bottom row is the latest note.*
 
-*Example from 0.7. The bars above the numbers mark audible clicks. The grid at the bottom sets the timing reference.*
+- The center line is the exact beat. Notes to the left were early (RUSH), notes to the right were late (DRAG).
+- **+4.0 MS** means 4 thousandths of a second late. The green band covers ±10 ms.
+- **AVG POS** tells you whether you lean early or late overall. **STEADY** shows how much your notes scatter, so lower is better. An average near zero can still hide uneven timing. Rests are not scored.
+
+## Install
+
+Download **1.0 RC2** from [GitHub Releases](https://github.com/beomsangkim/BeatVernier/releases). GitHub’s **Code → Download ZIP** contains [source code](docs/build.md).
+
+| System | How |
+|---|---|
+| Windows 10 or 11, x64 | Close your DAW, run `BeatVernier-Setup.exe` and select **English**. The standalone app and VST3 are checked by default. The desktop shortcut is optional. Launch BeatVernier from Start. |
+| macOS 12 or later (Intel · Apple Silicon) | Open `BeatVernier.dmg`. Drag `BeatVernier.app` to Applications. In Finder, press Shift-Command-G and copy `BeatVernier.vst3` to `~/Library/Audio/Plug-Ins/VST3` (create the folder if missing). [Installation guide](macos/Install.txt) |
+| Linux, x86-64 | Download the Linux archive from Releases or build the [standalone app, CLAP or VST3](docs/build.md). The standalone app shows the beat on screen only. |
+
+If you downloaded the portable Windows ZIP, extract all of it and run `BeatVernier.exe`.
+
+Windows code signing and Apple notarization are pending, so your OS may block this test build. Testing across audio interfaces, DAWs and real Macs is still in progress. If something breaks, please [open an issue](https://github.com/beomsangkim/BeatVernier/issues/new).
 
 ## Your first practice session
 
-**Windows 10 or 11 x64** · Close your DAW, run `BeatVernier-Setup.exe` and select **English**. The standalone app and VST3 are checked by default. The desktop shortcut is optional. Launch BeatVernier from Start.
+These steps are for the Windows standalone app. No bass at hand? Look around with **OPT → DEMO** first.
 
-**macOS 12+** · Open `BeatVernier.dmg` on Intel or Apple Silicon. Drag the app to Applications. In Finder, press Shift-Command-G and copy the plug-in to `~/Library/Audio/Plug-Ins/VST3`. Create the folder if necessary. [Installation guide](macos/Install.txt)
+1. **Connect your bass.** In the menu at the top of the window, choose your audio interface under **Input** and the device your headphones are plugged into under **Output**. Then open **SETUP → AUDIO** and choose **DI**. If you are using a laptop microphone, choose **MIC**.
+2. **Turn on the click.** Use wired headphones and turn the volume down, then press **CLK OFF** once so it reads **CLK LOW**. Around 80 BPM is a good start.
+3. **Press START and play.** After the four-beat count-in, play one note per beat on a single pitch. Each note appears on screen as you play it.
 
-Windows code signing and Apple notarization are pending. Your OS may block this test build. GitHub’s **Code → Download ZIP** contains [source code](docs/build.md).
-
-1. **Choose your input.** In Setup → Audio, select **DI** and the channel your bass is plugged into. For a laptop microphone, choose **MIC**.
-2. **Check your sound.** Connect wired headphones and turn the volume down. To hear your bass through the app, select its input under **Monitor** and turn off Direct Monitor on your interface.
-3. **Set the click.** Choose 80 BPM and **1/16** at the bottom. Shift-click **2** at the top, then click **4**.
-4. **Press Start.** Wait for the four-beat count-in. Play steady eighth notes on one pitch for four bars. Then try a familiar bass line at the same tempo.
-
-**Reading the display** · Dots to the left are early. Dots to the right are late. A wide spread can reveal uneven timing even when the average is near zero. Rests are unscored.
-
-## Practice in your DAW
-
-Your Windows x64 or macOS DAW must support **VST3 audio effects**. AU for Logic Pro and GarageBand is not included.
-
-1. Install the VST3 as described above. Reopen your DAW and rescan for plug-ins.
-2. Insert **BeatVernier** as an effect on your bass audio track. Enable input monitoring and arm the track if required. Keep the plug-in window open while practicing.
-3. **To play along with a song**, choose **DAW** and start playback. Scoring uses the tempo and musical position supplied by your DAW.
-4. **To use the internal metronome**, press **+ CLICK**. This also works with playback stopped if your DAW continues processing audio on the track.
+To practice eighth notes, press **GRID 1/4** so it reads **1/8**. Each press moves through 1/4, 1/8, 1/16, 1/8T (triplets) and SWING.
 
 <details>
-<summary>Plug-in missing after installation? Example for REAPER</summary>
+<summary>Can't hear your bass, or hearing it twice?</summary>
 
-In REAPER, open Preferences → Plug-ins → VST → Edit path list → Add. Add `%LOCALAPPDATA%\Programs\Common\VST3` and select **Re-scan**. In other DAWs, check the host’s VST3 search paths and scanning options.
+If your interface has Direct Monitor, turn it on and leave **MONITOR** off in the app. To hear your bass through the app instead, turn Direct Monitor off and pick your bass input under **MONITOR**. With both on, you may hear every note twice.
 
 </details>
 
-RC2 includes **BeatVernier** with its own click. Keep the separate **BeatVernier Click** plug-in if older projects use it. **Turn off the internal click before recording the track output or rendering in real time.** It can be audible in the result.
+## More exercises
 
-On Linux, see the [standalone, CLAP and VST3 build commands](docs/build.md).
+You choose which beats you hear separately from which beats are scored. The numbers at the top set the click. **GRID** at the bottom sets the scoring.
 
-## Try a different exercise
-
-| Goal | What to do |
+| Exercise | Setting |
 |---|---|
-| Keep time with just the downbeat | Shift-click **1** at the top. |
-| Hold the tempo through silence | Enable **GAP** in Setup → Rhythm. The click drops out every fourth bar. |
-| Explore swing | Select **SWING** at the bottom. Adjust the split from 55% to 67% in Rhythm. Click the center to restore 2:1. |
-| Play behind the beat | Set **TARGET** to **+10 ms**. A note 10 ms after the beat will read 0 ms. |
+| Hear only beats 2 and 4 | Click **2**, then **4** at the top |
+| Hold a bar with only the downbeat | Shift-click **1** at the top |
+| Keep the tempo when the click drops out | **SETUP → RHYTHM → GAP**. The click rests every fourth bar. |
+| Swing | Set **GRID** to **SWING** and adjust the split from 55% to 67% in **SETUP → RHYTHM**. Click the center to return to 2:1. |
+| Play slightly behind the beat | Set **SETUP → RHYTHM → TARGET** to **+10 MS**. A note 10 ms late then reads 0. |
 
-## Save and compare sessions
+## Use it in your DAW
 
-Choose **Summary / Export** in the options menu to save a CSV, Markdown or text report, or copy a coaching prompt. Save before starting another session or closing the plug-in window.
+The plug-in works in Windows x64 and macOS DAWs that load **VST3 audio effects**. AU for Logic Pro and GarageBand is not included. It has not been tested in every DAW.
 
-Save [trends.html](tools/trends.html) locally, open it in a browser and select multiple CSV reports to compare weekly timing consistency and the percentage of notes within ±10 ms of your target. The tool’s labels are in Korean. It reads both English and Korean exports. BeatVernier does not record raw audio or automatically upload your logs.
+1. Install the VST3 with `BeatVernier-Setup.exe` or `BeatVernier.dmg` as described above, then reopen your DAW and rescan plug-ins. For the portable ZIP, close your DAW and run `Install-VST3.cmd`. If you built it yourself, follow the [build guide](docs/build.md).
+2. Add **BeatVernier** as an effect on your bass track and enable input monitoring. Some DAWs also need the track armed. Keep the plug-in window open while you practice.
+3. To play along with a song, choose **DAW** mode and start playback. To use only the metronome, press **+ CLICK**.
 
-[Report an issue](https://github.com/beomsangkim/BeatVernier/issues/new) · [Detailed guide in Korean](docs/guide.md)
-
-## Development and testing
-
-BeatVernier started as a way to check a note’s timing without stopping to zoom in on a waveform. RC2 still needs hands-on testing with Windows audio interfaces, VST3 hosts and Mac hardware.
+**Turn off the plug-in's click before you record or render in real time.** It can end up in the result.
 
 <details>
-<summary>Implementation, tests and credits</summary>
+<summary>Plug-in missing, no click, or an older project that uses BeatVernier Click</summary>
 
-The [C++20 analysis engine](Timing.h) compares detected note onsets with the timing grid. The Windows standalone is about 340 KiB and each VST3 module is about 292 KiB. The plug-in reports zero additional samples of latency. Your interface and driver still contribute to monitoring latency.
+- On Windows, add `%LOCALAPPDATA%\Programs\Common\VST3` to your DAW's VST3 search paths and rescan. In REAPER, open Preferences → Plug-ins → VST → Edit path list → Add, then select **Re-scan**.
+- With playback stopped, you only hear the click if your DAW keeps processing audio on the track.
+- **BeatVernier Click** has the same click feature. If a project was saved with that name, install that edition.
 
-[Design and benchmark notes in Korean](docs/background.md) · [Test results in Korean](docs/validation.md) · [Build commands](docs/build.md) · [Dependencies](cmake/Dependencies.cmake)
+</details>
+
+## Save your sessions
+
+**OPT → SUMMARY / EXPORT** saves a CSV, Markdown or text report, or copies a coaching prompt for an AI assistant. Save before you start another session or close the plug-in window.
+
+Once you have a few CSV files, download [trends.html](tools/trends.html) and open it in a browser to compare your timing week by week: how much it scatters, and how many notes land within ±10 ms of your target. Its labels are in Korean, but it reads English exports too.
+
+BeatVernier does not record your playing or upload your logs automatically.
+
+## More
+
+These pages are in Korean: [detailed guide](docs/guide.md) · [design and benchmark notes](docs/background.md) · [test results](docs/validation.md) · [build commands](docs/build.md) · [report an issue](https://github.com/beomsangkim/BeatVernier/issues/new)
+
+<details>
+<summary>Implementation and credits</summary>
+
+BeatVernier started as a way to check a note's timing without stopping to zoom in on a waveform.
+
+The [C++20 analysis engine](Timing.h) finds where each note starts and compares it with the timing grid. The Windows standalone app is about 340 KiB and each VST3 module is about 292 KiB. The plug-in reports zero added samples of latency to the host. Your interface and driver still add their own. External code used in the build is listed in [Dependencies.cmake](cmake/Dependencies.cmake).
 
 Thanks to Jakob Abeßer and Fraunhofer IDMT for publishing the [IDMT-SMT-Bass-Single-Track dataset](https://doi.org/10.5281/zenodo.7544099), and to Hegel Pedroza et al. for publishing [Guitar-TECHS](https://zenodo.org/records/14963133) (ICASSP 2025, `CC BY 4.0`), used to evaluate bass and electric guitar onset detection. The recordings and annotations are not redistributed.
 
