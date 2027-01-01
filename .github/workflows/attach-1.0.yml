@@ -1,0 +1,28 @@
+name: Attach verified BeatVernier 1.0 packages
+on:
+  push:
+    branches: [release-assets/v1.0]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check packages against release hashes and attach to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 53163966551 -n assets-windows -D dist
+          gh run download 53163966551 -n assets-linux -D dist
+          gh run download 53163734149 -n BeatVernier-universal -D dist
+          mv dist/BeatVernier-macOS.zip dist/BeatVernier-1.0-macOS-Universal.zip
+          cp SHA256SUMS.txt dist/
+          cd dist
+          sha256sum --check SHA256SUMS.txt
+          test "$(gh release view v1.0 --json isDraft --jq .isDraft)" = true
+          gh release upload v1.0 $(awk '{print $2}' SHA256SUMS.txt) SHA256SUMS.txt
