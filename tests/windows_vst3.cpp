@@ -35,15 +35,17 @@ struct HostEdits final : IComponentHandler, IComponentHandler2 {
 };
 
 struct MemoryStream final : IBStream {
-  int32 data[15]{};
+  int32 data[16]{};
+  int32 bytes=sizeof data;
   tresult PLUGIN_API queryInterface(const TUID,void**) override { return kNoInterface; }
   uint32 PLUGIN_API addRef() override { return 1; }
   uint32 PLUGIN_API release() override { return 1; }
   tresult PLUGIN_API read(void* p,int32 n,int32* done) override {
-    CHECK(n==sizeof data); std::memcpy(p,data,n); *done=n; return kResultOk;
+    const int32 count=std::min(n,bytes);
+    std::memcpy(p,data,count); *done=count; return kResultOk;
   }
   tresult PLUGIN_API write(void* p,int32 n,int32* done) override {
-    CHECK(n==sizeof data); std::memcpy(data,p,n); *done=n; return kResultOk;
+    CHECK(n==sizeof data); std::memcpy(data,p,n); bytes=n; *done=n; return kResultOk;
   }
   tresult PLUGIN_API seek(int64,int32,int64*) override { return kNotImplemented; }
   tresult PLUGIN_API tell(int64*) override { return kNotImplemented; }
@@ -252,13 +254,23 @@ int main(int argc,char** argv) {
   CHECK(component->getState(&saved)==kResultOk);
   saved.data[1]=103; saved.data[2]=5; saved.data[4]=1; saved.data[5]=79;
   saved.data[10]=6; saved.data[11]=10; saved.data[12]=160; saved.data[13]=2; saved.data[14]=1;
+  saved.data[15]=2;
   CHECK(component->setState(&saved)==kResultOk);
   CHECK(view->attached(parent,kPlatformTypeHWND)==kResultOk);
   CHECK(component->getState(&check)==kResultOk && !std::memcmp(saved.data,check.data,sizeof saved.data));
   check.data[10]=99;
   CHECK(component->setState(&check)==kResultFalse);
+  check=saved; check.data[15]=3;
+  CHECK(component->setState(&check)==kResultFalse);
+  // Legacy BBV1 (15 int32) must still load and default tolerance to Normal (1).
+  MemoryStream legacy;
+  std::memcpy(legacy.data,saved.data,15*sizeof(int32));
+  legacy.data[0]=0x31564242;
+  legacy.bytes=15*sizeof(int32);
+  CHECK(component->setState(&legacy)==kResultOk);
+  CHECK(component->getState(&check)==kResultOk && check.data[0]==0x32564242 && check.data[15]==1);
   CHECK(view->removed()==kResultOk);
-  std::puts("PASS state round trip");
+  std::puts("PASS state round trip (BBV2 + legacy BBV1)");
   DestroyWindow(parent);
   view->release();
   controller->release();

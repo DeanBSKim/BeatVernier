@@ -176,9 +176,9 @@ public:
     if (!stream) return kInvalidArgument;
     const auto& s=settings;
     // Fixed little-endian 32-bit fields on Win64. Never persist audio or hit history.
-    int32 data[]{0x31564242, s.bpm, s.gridCode(), s.gateDb, int(s.mode), s.offset,
+    int32 data[]{0x32564242, s.bpm, s.gridCode(), s.gateDb, int(s.mode), s.offset,
       s.mic, s.otherGateDb, s.otherOffset, int(s.analysis), s.swingIndex, s.targetMs,
-      int32(savedRhythm), int32(savedLevel), savedAux};
+      int32(savedRhythm), int32(savedLevel), savedAux, s.tolerance};
     int32 n=0;
     return stream->write(data,sizeof data,&n)==kResultOk && n==sizeof data ? kResultOk : kResultFalse;
   }
@@ -516,9 +516,13 @@ public:
 };
 
 tresult PLUGIN_API Analyzer::setState(IBStream* stream) {
-  int32 d[15]{}, n=0;
-  if (!stream || stream->read(d,sizeof d,&n)!=kResultOk || n!=sizeof d ||
-      d[0]!=0x31564242 || d[1]<40 || d[1]>240 || d[2]<1 || d[2]>5 ||
+  int32 d[16]{}, n=0;
+  if (!stream || stream->read(d,sizeof d,&n)!=kResultOk)
+    return kResultFalse;
+  const bool v2 = (n == int32(sizeof d) && d[0] == 0x32564242 && unsigned(d[15]) <= 2);
+  const bool v1 = (n == int32(15 * sizeof(int32)) && d[0] == 0x31564242);
+  if ((!v2 && !v1) ||
+      d[1]<40 || d[1]>240 || d[2]<1 || d[2]>5 ||
       d[3]<-60 || d[3]>-6 || unsigned(d[4])>2 || d[5]<-1500 || d[5]>1500 ||
       unsigned(d[6])>1 || d[7]<-60 || d[7]>-6 || d[8]<-1500 || d[8]>1500 ||
       unsigned(d[9])>2 || unsigned(d[10])>13 || d[11]<-15 || d[11]>15 ||
@@ -528,6 +532,7 @@ tresult PLUGIN_API Analyzer::setState(IBStream* stream) {
   settings.setGrid(d[2]);
   settings.swingIndex=d[10];
   settings.targetMs=d[11];
+  settings.tolerance=v2 ? d[15] : 1;
   savedRhythm=bv::restoreRhythm(d[12]);
   savedLevel=settings.mode==bv::Mode::Internal ? d[13] : 0;
   savedAux=d[14];

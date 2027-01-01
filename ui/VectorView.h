@@ -7,10 +7,10 @@ const auto mint = IColor::FromColorCode(0x56E6BA);
 const auto bg = IColor::FromColorCode(0x10151C);
 class AnalyzerView final : public IControl, private Editor
 {
-  static IColor tint(double ms)
+  IColor tint(double ms) const
   {
-    if (std::abs(ms) <= 10) return mint;
-    return IColor::FromColorCode(std::abs(ms) <= 25 ? 0xFFBB60 : 0xFF746D);
+    if (std::abs(ms) <= settings.pocketMs()) return mint;
+    return IColor::FromColorCode(std::abs(ms) <= settings.alertMs() ? 0xFFBB60 : 0xFF746D);
   }
 
 public:
@@ -64,7 +64,8 @@ public:
     } else {
       text(message(), 380, 105, 24, ink, EAlign::Center);
     }
-    g.FillRoundRect(IColor::FromColorCode(0x15312F), {316, 143, 444, 287}, 6);
+    const float band = 6.4f * settings.pocketMs();
+    g.FillRoundRect(IColor::FromColorCode(0x15312F), {380.f - band, 143, 380.f + band, 287}, 6);
     for (int i = -5; i <= 5; ++i) {
       float x = 380.f + 64*i;
       g.DrawLine(i ? line : mint, x, 143, x, 287);
@@ -87,7 +88,8 @@ public:
     text("LAST 8 HITS", 32, 363, 12, muted);
     if (n) std::snprintf(value, sizeof value, "%+.1f ms avg", avg);
     text(n ? value : "--", 32, 387, 20, ink);
-    text("WITHIN 10 ms", 210, 363, 12, muted);
+    std::snprintf(value, sizeof value, "WITHIN %d ms", settings.pocketMs());
+    text(value, 210, 363, 12, muted);
     std::snprintf(value, sizeof value, "%d / %d", good, n);
     text(n ? value : "--", 210, 387, 20, ink);
     if (demo) {
@@ -96,7 +98,7 @@ public:
       text(smooth ? "Smooth motion" : "Eco refresh", mode.MW()+7, mode.MH(), 16, ink, EAlign::Center);
     } else {
       text(overflow ? "HITS LOST" : noStream ? "NO INPUT STREAM" : "INPUT",
-           mode.L, 363, 12, overflow || noStream ? tint(30) : muted);
+           mode.L, 363, 12, overflow || noStream ? tint(settings.alertMs() + 5) : muted);
       for (int i = 0; i < 15; ++i) {
         float x = mode.L + 11*i;
         g.FillRoundRect(i < meter ? mint : line, {x, 382, x+8, 392}, 2);

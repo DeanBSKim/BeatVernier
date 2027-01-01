@@ -96,6 +96,9 @@ constexpr Box sizeBtns[3]{
 constexpr Box toolDemoBtn{256, 224, 622, 252};
 constexpr Box toolMarkBtn{256, 262, 435, 290};
 constexpr Box toolLogsBtn{443, 262, 622, 290};
+constexpr Box tolBtns[3]{
+  {256, 316, 374, 344}, {380, 316, 498, 344}, {504, 316, 622, 344}
+};
 
 // Summary Report Overlay
 constexpr Box reportBox{76, 58, 564, 302};
@@ -338,8 +341,23 @@ protected:
   virtual void onMark() {}
   virtual void onOpenLogs() {}
   virtual void onLangChanged() {}
+  virtual void onToleranceChanged() {}
   virtual bool onExport(bv::ExportFormat) { return false; }
   virtual void onOpenExports() {}
+
+  void recountPocket() {
+    const int band = settings.pocketMs();
+    if (!recording.hits.empty()) {
+      totalGood = 0;
+      for (const auto& h : recording.hits)
+        if (std::abs(h.deltaMs) <= band) ++totalGood;
+    } else if (totalCount > 0 && count > 0 && totalCount == count) {
+      totalGood = 0;
+      const int n = std::min(count, int(history.size()));
+      for (int i = 0; i < n; ++i)
+        if (std::abs(history[i]) <= band) ++totalGood;
+    }
+  }
 
   const bv::ExportSession& makeExportSession(const std::string& timestamp, const std::string& hostLabel) {
     auto& s=recording;
@@ -393,7 +411,7 @@ protected:
         ++totalCount;
         totalSum += hit.deltaMs;
         totalSumSq += hit.deltaMs * hit.deltaMs;
-        if (std::abs(hit.deltaMs) <= 10.0) ++totalGood;
+        if (std::abs(hit.deltaMs) <= settings.pocketMs()) ++totalGood;
         const int div = std::max(1, settings.division);
         const int q = bv::detail::floorMod(bv::detail::floorDiv(hit.step,div),4);
         beatSum[q] += hit.deltaMs;
@@ -622,6 +640,18 @@ protected:
     if (toolDemoBtn.Contains(x, y)) { setupOpen = false; toggleDemoMode(!demo); return; }
     if (isStandalone && toolMarkBtn.Contains(x, y)) { onMark(); return; }
     if (isStandalone && toolLogsBtn.Contains(x, y)) { onOpenLogs(); return; }
+    for (int i = 0; i < 3; ++i) {
+      if (tolBtns[i].Contains(x, y)) {
+        const int chosen = 2 - i; // 0=Easy(2), 1=Normal(1), 2=Tight(0)
+        if (settings.tolerance != chosen) {
+          settings.tolerance = chosen;
+          recountPocket();
+          onToleranceChanged();
+          dirty = true;
+        }
+        return;
+      }
+    }
   }
 
   void click(float x, float y, bool shift, bool ctrl)
@@ -862,7 +892,7 @@ protected:
     for (int i = 0; i < n; ++i) {
       auto delta = reading(index, i);
       sum += delta;
-      good += std::abs(delta) <= 10;
+      good += std::abs(delta) <= settings.pocketMs();
     }
 #ifdef BV_PIXEL
     if (demo) {
@@ -872,7 +902,7 @@ protected:
         const double d = reading(index, i);
         sSum += d;
         sSq += d * d;
-        sGood += std::abs(d) <= 10;
+        sGood += std::abs(d) <= settings.pocketMs();
       }
       const double avgD = n ? sSum / n : 0.;
       const double varD = n ? std::max(0., sSq / n - avgD * avgD) : 0.;

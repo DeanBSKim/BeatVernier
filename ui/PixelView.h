@@ -5,10 +5,19 @@ namespace bvui {
 using namespace pixel;
 
 class PixelView : public Editor {
-  static Color tint(double delta) {
-    if (std::abs(delta) <= 10.0) return Pocket;
-    if (std::abs(delta) <= 25.0) return delta < 0 ? Rush : Drag;
+  Color tint(double delta) const {
+    if (std::abs(delta) <= settings.pocketMs()) return Pocket;
+    if (std::abs(delta) <= settings.alertMs()) return delta < 0 ? Rush : Drag;
     return Alert;
+  }
+
+  double avgGreenMs() const { return settings.tolerance == 0 ? 5.0 : settings.tolerance == 2 ? 10.0 : 8.0; }
+  double avgAlertMs() const { return settings.tolerance == 0 ? 15.0 : settings.tolerance == 2 ? 25.0 : 20.0; }
+
+  Color sdColor(double sd) const {
+    const double green = settings.tolerance == 0 ? 9.0 : settings.tolerance == 2 ? 16.0 : 12.0;
+    const double amber = settings.tolerance == 0 ? 16.0 : settings.tolerance == 2 ? 28.0 : 22.0;
+    return sd <= green ? Pocket : sd <= amber ? Drag : Alert;
   }
 
   const char* s(Str id) const { return tr(lang, id); }
@@ -54,15 +63,19 @@ class PixelView : public Editor {
   }
 
   const char* pocketCue(double avg) const {
-    if (std::abs(avg) <= 3.5) return s(Str::Centered);
-    if (avg > 3.5 && avg <= 12.0) return s(Str::SlightlyLate);
-    if (avg < -3.5 && avg >= -12.0) return s(Str::SlightlyEarly);
-    return avg > 12.0 ? s(Str::VeryLate) : s(Str::VeryEarly);
+    const double g = avgGreenMs();
+    const double a = avgAlertMs();
+    if (std::abs(avg) <= g) return s(Str::Centered);
+    if (avg > g && avg <= a) return s(Str::SlightlyLate);
+    if (avg < -g && avg >= -a) return s(Str::SlightlyEarly);
+    return avg > a ? s(Str::VeryLate) : s(Str::VeryEarly);
   }
 
   Color pocketCueColor(double avg) const {
-    if (std::abs(avg) <= 3.5) return Pocket;
-    if (std::abs(avg) <= 12.0) return avg > 0 ? Drag : Rush;
+    const double g = avgGreenMs();
+    const double a = avgAlertMs();
+    if (std::abs(avg) <= g) return Pocket;
+    if (std::abs(avg) <= a) return avg > 0 ? Drag : Rush;
     return avg > 0 ? Alert : Rush;
   }
 
@@ -157,7 +170,7 @@ class PixelView : public Editor {
     } else if (f.visible && !f.waiting) {
       const double ms = reading(f.index, 0);
       const Color col = tint(ms);
-      const char* tag = std::abs(ms) <= 10.0 ? s(Str::Pocket) : (ms < 0 ? s(Str::RushShort) : s(Str::DragShort));
+      const char* tag = std::abs(ms) <= settings.pocketMs() ? s(Str::Pocket) : (ms < 0 ? s(Str::RushShort) : s(Str::DragShort));
       std::snprintf(buf, sizeof buf, "%+.1f MS", ms);
       const int nw = Canvas::measure(buf, 2);
       const int tw = Canvas::measure(tag, 1);
@@ -169,22 +182,26 @@ class PixelView : public Editor {
       c.center(320, sy+18, demo ? s(Str::DemoData) : message(), demo ? Drag : Bright, 1);
     }
 
-    // Scope ruler geometry (-50ms .. +50ms centered at x=330 to leave left beat rail)
+    // Scope ruler geometry (-50ms .. +50ms centered at x=332 to leave left beat rail)
     constexpr int cx0 = 332;
     constexpr int dx = 54; // pixels per 10 ms -> -50..+50 spans 62..602
     constexpr int py0 = sy + 36;
     constexpr int py1 = sy + 168;
-    c.fill(cx0 - dx, py0, dx*2 + 1, py1 - py0, PocketBg);
+    const int bandW = settings.pocketMs() * dx / 10;
+    c.fill(cx0 - bandW, py0, bandW*2 + 1, py1 - py0, PocketBg);
     for (int i = -5; i <= 5; ++i) {
       const int x = cx0 + i*dx;
       if (!i) {
         c.fill(x - 1, py0, 2, py1 - py0 + 3, Pocket);
-      } else {
-        const Color guide = std::abs(i) == 1 ? PocketLine : Line;
-        for (int y = py0 + 2; y < py1; y += 5) c.fill(x, y, 1, 2, guide);
+      } else if (std::abs(i*dx) != bandW) {
+        for (int y = py0 + 2; y < py1; y += 5) c.fill(x, y, 1, 2, Line);
       }
       std::snprintf(buf, sizeof buf, i ? "%+d" : "%d", i*10);
       c.center(x, py1 + 14, buf, i ? Muted : Pocket, 1);
+    }
+    for (int side : {-1, 1}) {
+      const int ex = cx0 + side * bandW;
+      for (int y = py0 + 2; y < py1; y += 5) c.fill(ex, y, 1, 2, PocketLine);
     }
 
     // Horizontal row guides & ruler ticks
@@ -198,7 +215,7 @@ class PixelView : public Editor {
       c.fill(x, py1 + 1, 1, (i % 10 == 0) ? 5 : (i % 5 == 0) ? 3 : 2, (i % 10 == 0) ? Muted : Line);
     }
 
-    // Plot hits (double-encoded: ◀ Rush, ■ Pocket, ▶ Drag; >±25ms hollow Alert chevron)
+    // Plot hits (double-encoded: ◀ Rush, ■ Pocket, ▶ Drag; >alertMs hollow Alert chevron)
     if (!hideLive) {
       for (int i = f.visible - 1; i >= 0; --i) {
         const double ms = reading(f.index, i);
@@ -211,7 +228,7 @@ class PixelView : public Editor {
         const std::int64_t st = demo ? (f.index - i) : hitStep[i];
         c.center(26, y, beatSlotLabel(st), isNewest ? Bright : Muted, 1);
 
-        if (std::abs(ms) <= 10.0) {
+        if (std::abs(ms) <= settings.pocketMs()) {
           // Pocket: solid square
           if (isNewest) {
             c.fill(x-7, y-5, 15, 11, Void);
@@ -224,7 +241,7 @@ class PixelView : public Editor {
           }
         } else {
           const int dir = ms < 0 ? -1 : 1;
-          const bool hollow = std::abs(ms) > 25.0;
+          const bool hollow = std::abs(ms) > settings.alertMs();
           c.chevron(x, y, dir, isNewest ? 6 : 4, col, hollow ? col : Void, hollow);
           if (hollow) c.chevron(x, y, dir, isNewest ? 5 : 3, col, col, true);
         }
@@ -293,14 +310,16 @@ class PixelView : public Editor {
     c.box(220, my, 200, mh, Line, Surface);
     c.text(230, my+8, s(Str::SteadyLabel), Muted, 1);
     if (f.totalN && !hideLive) {
-      const Color sdCol = f.sessionSd <= 6.5 ? Pocket : f.sessionSd <= 12.0 ? Drag : Alert;
+      const Color sdCol = sdColor(f.sessionSd);
       std::snprintf(buf, sizeof buf, "±%.1f ms", f.sessionSd);
       c.right(410, my+15, buf, sdCol, 1);
-      std::snprintf(buf, sizeof buf, "%s %d/%d", s(Str::PocketPrefix), f.totalGood, f.totalN);
+      std::snprintf(buf, sizeof buf, lang == Lang::Ko ? "정박 ±%d  %d/%d" : "POCKET ±%d  %d/%d",
+                    settings.pocketMs(), f.totalGood, f.totalN);
       c.text(230, my+29, buf, Text, 1);
     } else {
       c.right(410, my+15, "-- ms", Muted, 1);
-      std::snprintf(buf, sizeof buf, "%s 0/0", s(Str::PocketPrefix));
+      std::snprintf(buf, sizeof buf, lang == Lang::Ko ? "정박 ±%d  0/0" : "POCKET ±%d  0/0",
+                    settings.pocketMs());
       c.text(230, my+29, buf, Muted, 1);
     }
 
@@ -546,6 +565,11 @@ class PixelView : public Editor {
       flatButton(toolMarkBtn, s(Str::MarkF8), Surface, Border, Text, 1);
       flatButton(toolLogsBtn, s(Str::LogsF9), Surface, Border, Text, 1);
     }
+
+    c.text(256, 300, s(Str::ToleranceLabel), Muted, 1);
+    pillOption(tolBtns[0], s(Str::TolEasy), settings.tolerance == 2);
+    pillOption(tolBtns[1], s(Str::TolNormal), settings.tolerance == 1);
+    pillOption(tolBtns[2], s(Str::TolTight), settings.tolerance == 0);
   }
 
   void drawReport() {
@@ -575,7 +599,7 @@ class PixelView : public Editor {
       {88, 96, 200, 144}, {206, 96, 318, 144}, {324, 96, 436, 144}, {442, 96, 552, 144}
     };
     const Str lbls[4]{Str::RepHits, Str::RepAvg, Str::RepSteady, Str::RepPocket};
-    Color valsCol[4]{Bright, tint(avg), sd <= 6.5 ? Pocket : Drag, Pocket};
+    Color valsCol[4]{Bright, tint(avg), sdColor(sd), Pocket};
     for (int i = 0; i < 4; ++i) {
       c.box(kpis[i].L, kpis[i].T, kpis[i].W(), kpis[i].H(), Line, Surface);
       c.center(kpis[i].MW(), kpis[i].T + 14, s(lbls[i]), Muted, 1);

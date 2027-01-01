@@ -47,4 +47,14 @@ inline int loadLang(const std::wstring& path) {
 inline void saveLang(const std::wstring& path, bool korean) {
   WritePrivateProfileStringW(L"UI",L"Lang",korean?L"ko":L"en",path.c_str());
 }
+
+// Persisted pocket tolerance preset (0 = Tight ±10, 1 = Normal ±15, 2 = Easy ±20).
+inline int loadTolerance(const std::wstring& path) {
+  const int v = int(GetPrivateProfileIntW(L"UI",L"Tolerance",1,path.c_str()));
+  return (v >= 0 && v <= 2) ? v : 1;
+}
+
+inline void saveTolerance(const std::wstring& path, int tol) {
+  WritePrivateProfileStringW(L"UI",L"Tolerance",std::to_wstring(std::clamp(tol,0,2)).c_str(),path.c_str());
+}
 }

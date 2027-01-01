@@ -9,7 +9,7 @@ BeatVernier is a practice tool for bass players. Play a note and it shows how ea
 *The demo view built into the app. The bottom row is the latest note.*
 
 - The center line is the exact beat. Notes to the left were early (RUSH), notes to the right were late (DRAG).
-- **+4.0 MS** means 4 thousandths of a second late. The green band covers ±10 ms.
+- **+4.0 MS** means 4 thousandths of a second late. The green band defaults to **±15 ms (Normal)** and can be switched between **Easy ±20 / Normal ±15 / Tight ±10 ms** in **SETUP → VIEW**.
 - **AVG POS** tells you whether you lean early or late overall. **STEADY** shows how much your notes scatter, so lower is better. An average near zero can still hide uneven timing. Rests are not scored.
 
 ## Install
@@ -78,7 +78,7 @@ The plug-in works in Windows x64 and macOS DAWs that load **VST3 audio effects**
 
 **OPT → SUMMARY / EXPORT** saves a CSV, Markdown or text report, or copies a coaching prompt for an AI assistant. Save before you start another session or close the plug-in window.
 
-Once you have a few CSV files, download [trends.html](tools/trends.html) and open it in a browser to compare your timing week by week: how much it scatters, and how many notes land within ±10 ms of your target. Its labels are in Korean, but it reads English exports too.
+Once you have a few CSV files, download [trends.html](tools/trends.html) and open it in a browser to compare your timing week by week: how much it scatters, and how many notes land within your chosen pocket band (**±15 / ±20 / ±10 ms**). Its labels are in Korean, but it reads English exports too.
 
 BeatVernier does not record your playing or upload your logs automatically.
 

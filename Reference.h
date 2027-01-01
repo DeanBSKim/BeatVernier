@@ -31,6 +31,10 @@ struct Settings {
   static constexpr int swingCode=5;
   // 0 retains exact triplet swing. 1..13 represent 55..67 percent.
   int swingIndex=0, targetMs=0;
+  // 0 = Tight (±10 ms / >25 ms), 1 = Normal (±15 ms / >30 ms), 2 = Easy (±20 ms / >40 ms).
+  int tolerance = 1;
+  int pocketMs() const { return tolerance == 0 ? 10 : tolerance == 2 ? 20 : 15; }
+  int alertMs() const { return tolerance == 0 ? 25 : tolerance == 2 ? 40 : 30; }
   int split() const { return swingIndex ? 3*(54+swingIndex) : 200; }
   int playbackCode() const { return gridCode() | (swingIndex<<3); }
   int gridCode() const { return swing ? swingCode : division; }

@@ -49,12 +49,14 @@ struct ExportStats {
   double p90AbsMs = 0.0;
   double minMs = 0.0;
   double maxMs = 0.0;
+  int pocketMs = 15;
+  int alertMs = 30;
   int tightCount = 0;  // |delta| <= 5 ms
-  int pocketCount = 0; // |delta| <= 10 ms
-  int rushCount = 0;   // delta < -10 ms
-  int dragCount = 0;   // delta > +10 ms
-  int alertCount = 0;  // |delta| > 25 ms
-  // <-25, -25..-10, -10..+10, +10..+25, >+25
+  int pocketCount = 0; // |delta| <= pocketMs
+  int rushCount = 0;   // delta < -pocketMs
+  int dragCount = 0;   // delta > +pocketMs
+  int alertCount = 0;  // |delta| > alertMs
+  // <-alert, -alert..-pocket, -pocket..+pocket, +pocket..+alert, >+alert
   std::array<int, 5> bucket{};
   std::array<int, 4> beatCount{};
   std::array<double, 4> beatAvg{};
@@ -220,13 +222,13 @@ inline std::string rhythmSummary(unsigned rhythm, bool ko) {
   return out;
 }
 
-inline const char* verdictLabel(double deltaMs, bool ko) {
+inline const char* verdictLabel(double deltaMs, bool ko, int pocketMs = 15, int alertMs = 30) {
   const double a = std::abs(deltaMs);
   if (a <= 5.0) return ko ? "칼박" : "Tight";
-  if (a <= 10.0) return ko ? "정박" : "Pocket";
-  if (deltaMs < -25.0) return ko ? "많이 빠름" : "Very early";
+  if (a <= pocketMs) return ko ? "정박" : "Pocket";
+  if (deltaMs < -alertMs) return ko ? "많이 빠름" : "Very early";
   if (deltaMs < 0.0) return ko ? "빠름" : "Rush";
-  if (deltaMs > 25.0) return ko ? "많이 늦음" : "Very late";
+  if (deltaMs > alertMs) return ko ? "많이 늦음" : "Very late";
   return ko ? "늦음" : "Drag";
 }
 
@@ -243,6 +245,8 @@ inline std::string makeFilename(const std::string& fileStamp, const ExportSessio
 
 inline ExportStats computeStats(const ExportSession& s) {
   ExportStats st;
+  st.pocketMs = s.settings.pocketMs();
+  st.alertMs = s.settings.alertMs();
   const int n = static_cast<int>(s.hits.size());
   st.count = n;
   if (n == 0) return st;
@@ -275,14 +279,14 @@ inline ExportStats computeStats(const ExportSession& s) {
     st.minMs = std::min(st.minMs, d);
     st.maxMs = std::max(st.maxMs, d);
     if (ad <= 5.0) ++st.tightCount;
-    if (ad <= 10.0) ++st.pocketCount;
-    if (d < -10.0) ++st.rushCount;
-    if (d > 10.0) ++st.dragCount;
-    if (ad > 25.0) ++st.alertCount;
-    if (d < -25.0) ++st.bucket[0];
-    else if (d < -10.0) ++st.bucket[1];
-    else if (d <= 10.0) ++st.bucket[2];
-    else if (d <= 25.0) ++st.bucket[3];
+    if (ad <= st.pocketMs) ++st.pocketCount;
+    if (d < -st.pocketMs) ++st.rushCount;
+    if (d > st.pocketMs) ++st.dragCount;
+    if (ad > st.alertMs) ++st.alertCount;
+    if (d < -st.alertMs) ++st.bucket[0];
+    else if (d < -st.pocketMs) ++st.bucket[1];
+    else if (d <= st.pocketMs) ++st.bucket[2];
+    else if (d <= st.alertMs) ++st.bucket[3];
     else ++st.bucket[4];
 
     const std::int64_t qIdx = detail::floorDiv(h.step, div);
@@ -290,7 +294,7 @@ inline ExportStats computeStats(const ExportSession& s) {
     ++st.beatCount[beat];
     bSum[beat] += d;
     bSq[beat] += d * d;
-    if (ad <= 10.0) ++st.beatPocket[beat];
+    if (ad <= st.pocketMs) ++st.beatPocket[beat];
 
     if (div > 1) {
       if (detail::floorMod(h.step, div) == 0) {
@@ -354,6 +358,7 @@ inline std::string formatCsv(const ExportSession& s) {
   if (!s.hostLabel.empty()) detail::appendCsvRow(out, {ko ? "환경" : "host", s.hostLabel});
   detail::appendCsvRow(out, {ko ? "기준 모드" : "mode", modeSummary(s.settings.mode, ko)});
   detail::appendCsvRow(out, {"target_ms", std::to_string(s.settings.targetMs)});
+  detail::appendCsvRow(out, {"pocket_ms", std::to_string(st.pocketMs)});
   detail::appendCsvRow(out, {"swing_ratio", s.settings.swingIndex ? std::to_string(s.settings.swingIndex+54)+"%" : "2:1"});
   detail::appendCsvRow(out, {"BPM", detail::fmt("%.1f", bpm)});
   detail::appendCsvRow(out, {ko ? "채점 박자" : "grid", s.settings.gridName()});
@@ -371,10 +376,10 @@ inline std::string formatCsv(const ExportSession& s) {
   detail::appendCsvRow(out, {ko ? "흔들림 SD(ms)" : "sd_ms", detail::fmt("%.2f", st.sdMs)});
   detail::appendCsvRow(out, {ko ? "P90 절대 오차(ms)" : "p90_abs_ms", detail::fmt("%.2f", st.p90AbsMs)});
   detail::appendCsvRow(out, {ko ? "칼박 비율(+-5ms)" : "tight_5ms_pct", detail::fmt("%.1f%%", detail::pct(st.tightCount, st.count))});
-  detail::appendCsvRow(out, {ko ? "정박 비율(+-10ms)" : "pocket_10ms_pct", detail::fmt("%.1f%%", detail::pct(st.pocketCount, st.count))});
-  detail::appendCsvRow(out, {ko ? "빠름(<-10ms)" : "rush_count", std::to_string(st.rushCount)});
-  detail::appendCsvRow(out, {ko ? "늦음(>+10ms)" : "drag_count", std::to_string(st.dragCount)});
-  detail::appendCsvRow(out, {ko ? "경고(>|25|ms)" : "alert_25ms_count", std::to_string(st.alertCount)});
+  detail::appendCsvRow(out, {detail::fmt(ko ? "정박 비율(+-%dms)" : "pocket_%dms_pct", st.pocketMs), detail::fmt("%.1f%%", detail::pct(st.pocketCount, st.count))});
+  detail::appendCsvRow(out, {detail::fmt(ko ? "빠름(<-%dms)" : "rush_count", st.pocketMs), std::to_string(st.rushCount)});
+  detail::appendCsvRow(out, {detail::fmt(ko ? "늦음(>+%dms)" : "drag_count", st.pocketMs), std::to_string(st.dragCount)});
+  detail::appendCsvRow(out, {detail::fmt(ko ? "경고(>|%d|ms)" : "alert_%dms_count", st.alertMs), std::to_string(st.alertCount)});
   if (st.hasDrift) {
     detail::appendCsvRow(out, {ko ? "전반부 평균(ms)" : "first_half_avg_ms", detail::fmt("%+.2f", st.firstAvg)});
     detail::appendCsvRow(out, {ko ? "후반부 평균(ms)" : "second_half_avg_ms", detail::fmt("%+.2f", st.secondAvg)});
@@ -419,18 +424,19 @@ inline std::string formatCsv(const ExportSession& s) {
       slotLabel(s.settings, h.step),
       std::to_string(h.step),
       detail::fmt("%+.2f", h.deltaMs),
-      verdictLabel(h.deltaMs, ko), std::to_string(h.segment)
+      verdictLabel(h.deltaMs, ko, st.pocketMs, st.alertMs), std::to_string(h.segment)
     });
   }
   return out;
 }
 
 inline std::string segmentReport(const ExportSession& s) {
-  std::string out=detail::fmt("Target %+d ms / Swing %s\n\n",s.settings.targetMs,
-    s.settings.swingIndex ? (std::to_string(s.settings.swingIndex+54)+"%").c_str() : "2:1");
+  const int band = s.settings.pocketMs();
+  std::string out=detail::fmt("Target %+d ms / Swing %s / Band ±%d ms\n\n",s.settings.targetMs,
+    s.settings.swingIndex ? (std::to_string(s.settings.swingIndex+54)+"%").c_str() : "2:1", band);
   if (s.hits.empty() || s.hits.back().segment==1) return out;
-  out+=s.korean ? "DAW 구간별 결과 (구간, 타점, 평균 오차, SD, 정박률)\n\n" :
-                  "DAW segments (segment, hits, mean error, SD, pocket)\n\n";
+  out+=detail::fmt(s.korean ? "DAW 구간별 결과 (구간, 타점, 평균 오차, SD, 정박률 ±%d ms)\n\n" :
+                  "DAW segments (segment, hits, mean error, SD, pocket ±%d ms)\n\n", band);
   for (size_t i=0;i<s.hits.size();) {
     const unsigned id=s.hits[i].segment;
     double sum=0,sq=0,avg,sd;
@@ -438,7 +444,7 @@ inline std::string segmentReport(const ExportSession& s) {
     while (i<s.hits.size() && s.hits[i].segment==id) {
       const double d=s.hits[i++].deltaMs;
       sum+=d; sq+=d*d; ++n;
-      if (std::abs(d)<=10) ++good;
+      if (std::abs(d)<=band) ++good;
     }
     detail::computeMeanSd(sum,sq,n,avg,sd);
     out+=detail::fmt("- #%u / %d / %+.2f ms / %.2f ms / %.1f%%\n",id,n,avg,sd,detail::pct(good,n));
@@ -461,9 +467,9 @@ inline std::string formatMarkdown(const ExportSession& s, bool withAiPrompt = tr
     out += (ko ? "- **일시:** " : "- **Date:** ") + s.timestamp + "\n";
   if (!s.hostLabel.empty())
     out += (ko ? "- **환경:** " : "- **Host:** ") + s.hostLabel + "\n";
-  out += detail::fmt(ko ? "- **설정:** %.1f BPM · %s · %s · %s · 클릭 %s\n" : "- **Setup:** %.1f BPM · %s · %s · %s · Click %s\n",
+  out += detail::fmt(ko ? "- **설정:** %.1f BPM · %s · %s · %s · 클릭 %s · 판정 ±%d ms\n" : "- **Setup:** %.1f BPM · %s · %s · %s · Click %s · Band ±%d ms\n",
                      bpm, s.settings.gridName(), modeSummary(s.settings.mode, ko).c_str(),
-                     rhythmSummary(s.rhythm, ko).c_str(), clickLevelSummary(s.clickLevel, ko).c_str());
+                     rhythmSummary(s.rhythm, ko).c_str(), clickLevelSummary(s.clickLevel, ko).c_str(), st.pocketMs);
   out += detail::fmt(ko ? "- **입력/보정:** %s · %s · 게이트 %d dB · 지연 보정 %+.1f ms" : "- **Input/Sync:** %s · %s · Gate %d dB · Offset %+.1f ms",
                      s.settings.mic ? "MIC" : "DI",
                      s.settings.analysis == 0 ? (ko ? "CH1+2" : "BOTH") : ("CH" + std::to_string(s.settings.analysis)).c_str(),
@@ -482,21 +488,27 @@ inline std::string formatMarkdown(const ExportSession& s, bool withAiPrompt = tr
   // KPI table
   out += ko ? "## 핵심 지표\n\n| 지표 | 값 |\n|---|---:|\n" : "## Key Metrics\n\n| Metric | Value |\n|---|---:|\n";
   out += detail::fmt(ko ? "| 총 타점 수 | %d |\n" : "| Total hits | %d |\n", st.count);
-  out += detail::fmt(ko ? "| 평균 위치 | %+.2f ms (%s) |\n" : "| Mean offset | %+.2f ms (%s) |\n", st.avgMs, verdictLabel(st.avgMs, ko));
+  out += detail::fmt(ko ? "| 평균 위치 | %+.2f ms (%s) |\n" : "| Mean offset | %+.2f ms (%s) |\n", st.avgMs, verdictLabel(st.avgMs, ko, st.pocketMs, st.alertMs));
   out += detail::fmt(ko ? "| 중앙값 | %+.2f ms |\n" : "| Median | %+.2f ms |\n", st.medianMs);
   out += detail::fmt(ko ? "| 흔들림 (SD) | ±%.2f ms |\n" : "| Steadiness (SD) | ±%.2f ms |\n", st.sdMs);
   out += detail::fmt(ko ? "| P90 절대 오차 | %.2f ms |\n" : "| P90 abs error | %.2f ms |\n", st.p90AbsMs);
   out += detail::fmt(ko ? "| 최소 / 최대 | %+.2f / %+.2f ms |\n" : "| Min / Max | %+.2f / %+.2f ms |\n", st.minMs, st.maxMs);
   out += detail::fmt(ko ? "| 칼박 (±5 ms) | %d회 (%.1f%%) |\n" : "| Tight (±5 ms) | %d (%.1f%%) |\n", st.tightCount, detail::pct(st.tightCount, st.count));
-  out += detail::fmt(ko ? "| 정박 (±10 ms) | %d회 (%.1f%%) |\n" : "| Pocket (±10 ms) | %d (%.1f%%) |\n", st.pocketCount, detail::pct(st.pocketCount, st.count));
-  out += detail::fmt(ko ? "| 빠름 (<-10 ms) | %d회 (%.1f%%) |\n" : "| Rush (<-10 ms) | %d (%.1f%%) |\n", st.rushCount, detail::pct(st.rushCount, st.count));
-  out += detail::fmt(ko ? "| 늦음 (>+10 ms) | %d회 (%.1f%%) |\n\n" : "| Drag (>+10 ms) | %d (%.1f%%) |\n\n", st.dragCount, detail::pct(st.dragCount, st.count));
+  out += detail::fmt(ko ? "| 정박 (±%d ms) | %d회 (%.1f%%) |\n" : "| Pocket (±%d ms) | %d (%.1f%%) |\n", st.pocketMs, st.pocketCount, detail::pct(st.pocketCount, st.count));
+  out += detail::fmt(ko ? "| 빠름 (<-%d ms) | %d회 (%.1f%%) |\n" : "| Rush (<-%d ms) | %d (%.1f%%) |\n", st.pocketMs, st.rushCount, detail::pct(st.rushCount, st.count));
+  out += detail::fmt(ko ? "| 늦음 (>+%d ms) | %d회 (%.1f%%) |\n\n" : "| Drag (>+%d ms) | %d (%.1f%%) |\n\n", st.pocketMs, st.dragCount, detail::pct(st.dragCount, st.count));
 
   // Distribution table
   out += ko ? "## 오차 분포\n\n| 구간 | 횟수 | 비율 |\n|---|---:|---:|\n" : "## Error Distribution\n\n| Range | Count | Share |\n|---|---:|---:|\n";
-  const char* rangeLabels[5]{"< -25 ms", "-25 .. -10 ms", "-10 .. +10 ms", "+10 .. +25 ms", "> +25 ms"};
+  const std::array<std::string, 5> rangeLabels{
+    detail::fmt("< -%d ms", st.alertMs),
+    detail::fmt("-%d .. -%d ms", st.alertMs, st.pocketMs),
+    detail::fmt("-%d .. +%d ms", st.pocketMs, st.pocketMs),
+    detail::fmt("+%d .. +%d ms", st.pocketMs, st.alertMs),
+    detail::fmt("> +%d ms", st.alertMs),
+  };
   for (int i = 0; i < 5; ++i) {
-    out += detail::fmt("| %s | %d | %.1f%% |\n", rangeLabels[i], st.bucket[i], detail::pct(st.bucket[i], st.count));
+    out += detail::fmt("| %s | %d | %.1f%% |\n", rangeLabels[i].c_str(), st.bucket[i], detail::pct(st.bucket[i], st.count));
   }
   out += "\n";
 
@@ -546,7 +558,7 @@ inline std::string formatMarkdown(const ExportSession& s, bool withAiPrompt = tr
     const int beat = detail::floorMod(qIdx, 4) + 1;
     out += detail::fmt("| %zu | %lld.%d(%s) | %.2fs | %+.2f ms | %s |\n",
                        idx + 1, static_cast<long long>(bar), beat, slotLabel(s.settings, h.step),
-                       h.timeSec, h.deltaMs, verdictLabel(h.deltaMs, ko));
+                       h.timeSec, h.deltaMs, verdictLabel(h.deltaMs, ko, st.pocketMs, st.alertMs));
   }
   out += "\n";
 
@@ -559,7 +571,7 @@ inline std::string formatMarkdown(const ExportSession& s, bool withAiPrompt = tr
     const int beat = detail::floorMod(qIdx, 4) + 1;
     out += detail::fmt("| %zu | %.2fs | %lld.%d(%s) | %+.2f ms | %s |\n",
                        i + 1, h.timeSec, static_cast<long long>(bar), beat,
-                       slotLabel(s.settings, h.step), h.deltaMs, verdictLabel(h.deltaMs, ko));
+                       slotLabel(s.settings, h.step), h.deltaMs, verdictLabel(h.deltaMs, ko, st.pocketMs, st.alertMs));
   };
   if (s.hits.size() <= 120) {
     out += ko ? "| # | 시간 | 위치 | 오차 | 판정 |\n|---:|---:|---|---:|---|\n"
@@ -638,9 +650,9 @@ inline std::string formatText(const ExportSession& s) {
   out += "BeatVernier " + s.version + "\n";
   if (!s.timestamp.empty()) out += (ko ? "일시: " : "Date: ") + s.timestamp + "\n";
   if (!s.hostLabel.empty()) out += (ko ? "환경: " : "Host: ") + s.hostLabel + "\n";
-  out += detail::fmt(ko ? "설정: %.1f BPM | %s | %s | %s | 클릭 %s\n" : "Setup: %.1f BPM | %s | %s | %s | Click %s\n",
+  out += detail::fmt(ko ? "설정: %.1f BPM | %s | %s | %s | 클릭 %s | 판정 ±%d ms\n" : "Setup: %.1f BPM | %s | %s | %s | Click %s | Band ±%d ms\n",
                      bpm, s.settings.gridName(), modeSummary(s.settings.mode, ko).c_str(),
-                     rhythmSummary(s.rhythm, ko).c_str(), clickLevelSummary(s.clickLevel, ko).c_str());
+                     rhythmSummary(s.rhythm, ko).c_str(), clickLevelSummary(s.clickLevel, ko).c_str(), st.pocketMs);
   out += detail::fmt(ko ? "입력: %s | %s | 게이트 %d dB | 지연 보정 %+.1f ms\n" : "Input: %s | %s | Gate %d dB | Offset %+.1f ms\n",
                      s.settings.mic ? "MIC" : "DI",
                      s.settings.analysis == 0 ? (ko ? "CH1+2" : "BOTH") : ("CH" + std::to_string(s.settings.analysis)).c_str(),
@@ -654,13 +666,13 @@ inline std::string formatText(const ExportSession& s) {
   }
 
   out += ko ? "[요약 지표]\n" : "[Summary]\n";
-  out += detail::fmt(ko ? "총 타점: %d\n평균: %+.2f ms (%s)\n중앙값: %+.2f ms\n흔들림(SD): ±%.2f ms\nP90 절대 오차: %.2f ms\n칼박(±5ms): %d (%.1f%%)\n정박(±10ms): %d (%.1f%%)\n빠름(<-10ms): %d (%.1f%%)\n늦음(>+10ms): %d (%.1f%%)\n\n"
-                        : "Hits: %d\nMean: %+.2f ms (%s)\nMedian: %+.2f ms\nSD: ±%.2f ms\nP90 abs: %.2f ms\nTight (±5ms): %d (%.1f%%)\nPocket (±10ms): %d (%.1f%%)\nRush (<-10ms): %d (%.1f%%)\nDrag (>+10ms): %d (%.1f%%)\n\n",
-                     st.count, st.avgMs, verdictLabel(st.avgMs, ko), st.medianMs, st.sdMs, st.p90AbsMs,
+  out += detail::fmt(ko ? "총 타점: %d\n평균: %+.2f ms (%s)\n중앙값: %+.2f ms\n흔들림(SD): ±%.2f ms\nP90 절대 오차: %.2f ms\n칼박(±5ms): %d (%.1f%%)\n정박(±%dms): %d (%.1f%%)\n빠름(<-%dms): %d (%.1f%%)\n늦음(>+%dms): %d (%.1f%%)\n\n"
+                        : "Hits: %d\nMean: %+.2f ms (%s)\nMedian: %+.2f ms\nSD: ±%.2f ms\nP90 abs: %.2f ms\nTight (±5ms): %d (%.1f%%)\nPocket (±%dms): %d (%.1f%%)\nRush (<-%dms): %d (%.1f%%)\nDrag (>+%dms): %d (%.1f%%)\n\n",
+                     st.count, st.avgMs, verdictLabel(st.avgMs, ko, st.pocketMs, st.alertMs), st.medianMs, st.sdMs, st.p90AbsMs,
                      st.tightCount, detail::pct(st.tightCount, st.count),
-                     st.pocketCount, detail::pct(st.pocketCount, st.count),
-                     st.rushCount, detail::pct(st.rushCount, st.count),
-                     st.dragCount, detail::pct(st.dragCount, st.count));
+                     st.pocketMs, st.pocketCount, detail::pct(st.pocketCount, st.count),
+                     st.pocketMs, st.rushCount, detail::pct(st.rushCount, st.count),
+                     st.pocketMs, st.dragCount, detail::pct(st.dragCount, st.count));
 
   out += ko ? "[박자별 평균]\n" : "[By Beat]\n";
   for (int b = 0; b < 4; ++b) {
@@ -700,7 +712,7 @@ inline std::string formatText(const ExportSession& s) {
     out += detail::fmt("  #%zu  %lld.%d(%s)  %.2fs  %+.2f ms  (%s)\n",
                        idx + 1, static_cast<long long>(bar), beat,
                        slotLabel(s.settings, h.step), h.timeSec, h.deltaMs,
-                       verdictLabel(h.deltaMs, ko));
+                       verdictLabel(h.deltaMs, ko, st.pocketMs, st.alertMs));
   }
   out += "\n";
 
@@ -712,7 +724,7 @@ inline std::string formatText(const ExportSession& s) {
     const int beat = detail::floorMod(qIdx, 4) + 1;
     out += detail::fmt("  #%zu\t%.2fs\t%lld.%d(%s)\t%+.2f ms\t%s\n",
                        i + 1, h.timeSec, static_cast<long long>(bar), beat,
-                       slotLabel(s.settings, h.step), h.deltaMs, verdictLabel(h.deltaMs, ko));
+                       slotLabel(s.settings, h.step), h.deltaMs, verdictLabel(h.deltaMs, ko, st.pocketMs, st.alertMs));
   };
   if (s.hits.size() <= 120) {
     for (std::size_t i = 0; i < s.hits.size(); ++i) appendLine(i);

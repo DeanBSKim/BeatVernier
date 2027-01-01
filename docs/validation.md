@@ -1,5 +1,11 @@
 # 검증 절차와 측정 결과
 
+## 판정 기준 3단계 및 HUD 색상 보정 (`main`)
+
+- **기능 및 UI:** 기본 `보통 ±15 ms`(경고 `>30 ms`), `입문 ±20 ms`(경고 `>40 ms`), `정밀 ±10 ms`(경고 `>25 ms`) 전환과 타점 초기화 없는 실시간 재채점, 초록 띠 너비 연동, 평균·SD 색상 현실화를 반영했습니다. 내장 한글 글꼴([`Hangul.h`](../ui/Hangul.h))을 재생성해 신규 글자 4자(`문`, `밀`, `통`, `판`)를 추가했습니다(총 191자, `Sprites.h` 변경 없음).
+- **지속성:** Windows 독립 앱 INI(`[UI] Tolerance`), macOS `NSUserDefaults`(`tolerance`), VST3 `BBV2`(16필드, 기존 15필드 `BBV1` 프로젝트는 기본 `보통 ±15 ms` 호환 복원)에 저장합니다. [`tests/windows_vst3.cpp`](../tests/windows_vst3.cpp)에서 `BBV2` 왕복, 잘못된 값(`3`) 거부, `BBV1` 하위 호환 검사를 추가했습니다.
+- **내보내기 & 추이 도구:** [`Export.h`](../Export.h) `pocket_ms` 메타데이터 및 동적 범위 라벨, [`tools/trends.html`](../tools/trends.html) `±15 / ±20 / ±10 ms` 선택 드롭다운을 추가하고 `node --check` 및 `10/15/20 ms` 계산을 검증했습니다.
+
 ## 1.0.0-rc1
 
 - Windows x64 MinGW GCC 14와 LLD 19로 빌드했습니다. 0.9 대비 독립 앱은 408,064 → 347,648바이트, VST3 두 종류는 각각 343,040 → 298,496바이트입니다. 별도의 런타임 설치는 필요하지 않습니다.

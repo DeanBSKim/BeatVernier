@@ -213,6 +213,9 @@ class App final : private bvui::PixelView {
     win::saveLang(log.audioPath, lang == bvui::Lang::Ko);
     dirty = true;
   }
+  void onToleranceChanged() override {
+    win::saveTolerance(log.audioPath, settings.tolerance);
+  }
   bool onExport(bv::ExportFormat fmt) override {
     if (totalCount <= 0) return false;
     std::string stamp, fileStamp;
@@ -850,6 +853,7 @@ public:
     const int savedLang = win::loadLang(log.audioPath);
     if (savedLang >= 0) lang = savedLang ? bvui::Lang::Ko : bvui::Lang::En;
     else lang = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_KOREAN ? bvui::Lang::Ko : bvui::Lang::En;
+    settings.tolerance = win::loadTolerance(log.audioPath);
 
     WNDCLASSW cls{};
     cls.lpfnWndProc = dispatch;

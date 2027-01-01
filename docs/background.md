@@ -74,3 +74,12 @@ Scarlett Solo 4세대에서 **48kHz·64샘플 ASIO**로 연주한 사용자는 �
 
 - **데이터셋 출처:** *Guitar-TECHS*, Zenodo, [10.5281/zenodo.14963133](https://zenodo.org/records/14963133) (`CC BY 4.0`, 원본 오디오·MIDI·영상 미재배포)
 - **인용 논문:** H. Pedroza, W. Abreu, R. M. Corey, I. R. Roman, *"Guitar-TECHS: An Electric Guitar Dataset Covering Techniques, Musical Excerpts, Chords and Scales Using a Diverse Array of Hardware"*, IEEE ICASSP 2025.
+
+## 판정 기준(정박 허용폭) 및 HUD 색상 보정
+
+RC2 실연주 점검 이후, 밀리초(ms) 원시 측정값의 정밀도는 그대로 유지하면서 기존 고정 기준(`±10 ms` 정박, 평균 `±3.5 ms` 초록, 흔들림 SD `±6.5 ms` 초록)이 실제 연주 체감보다 과도하게 엄격했던 점을 보완했습니다.
+
+- **3단계 판정 기준 프리셋 (`설정 → 화면·도구`):** **입문 ±20 ms**, **보통 ±15 ms(기본값)**, **정밀 ±10 ms** 중 선택할 수 있으며, 변경 시 기록된 타점을 초기화하지 않고 화면 초록 띠·정박 비율·요약 리포트를 즉시 다시 계산합니다.
+- **현실화한 평균·SD 색상 기준:** `보통 ±15 ms` 기준 평균 위치는 `±8 ms` 초록 / `±20 ms` 이내 주의 / 초과 경고, 흔들림(SD)은 `±12 ms` 초록 / `±22 ms` 이내 주의 / 초과 경고로 조정했습니다(`입문`·`정밀`은 이에 비례해 스케일).
+- **지속성 및 호환성:** Windows 독립 앱 INI, macOS `NSUserDefaults`, VST3 프로젝트 상태(`BBV2`, 기존 15필드 `BBV1` 프로젝트는 기본값 `보통 ±15 ms`로 호환 복원)에 저장됩니다.
+

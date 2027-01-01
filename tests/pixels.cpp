@@ -65,31 +65,67 @@ struct TestView : bvui::PixelView {
     CHECK(!changed());
     CHECK(canvas.pixels[0] == Surface);
     CHECK(canvas.pixels[100*width + 332] == Pocket);      // 0ms center line
-    CHECK(canvas.pixels[100*width + 300] == PocketBg);    // ±10ms pocket band
+    CHECK(canvas.pixels[100*width + 255] == PocketBg);    // ±15ms default pocket band (332-81=251)
+    CHECK(canvas.pixels[100*width + 245] == Void);        // outside ±15ms band
     CHECK(*std::max_element(canvas.pixels.begin(), canvas.pixels.end()) < palette.size());
     // Bunny sprite rendered in header (check bright body pixel around x=24, y=20)
     CHECK(canvas.pixels[20*width + 24] == Bright);
 
-    // 2. Double-encoded markers: Rush (◀), Pocket (■), Drag (▶), Extreme (>±25)
+    // 2. Double-encoded markers under default Normal (±15 ms / >30 ms alert)
     count = 5;
-    history = {4, -15, 15, -30, 10};
+    history = {4, -18, 18, -35, 15};
     hitStep = {0, 1, 2, 3, 4};
     totalCount = 5;
-    totalSum = 4 - 15 + 15 - 30 + 10;
-    totalSumSq = 16 + 225 + 225 + 900 + 100;
+    totalSum = 4 - 18 + 18 - 35 + 15;
+    totalSumSq = 16 + 324 + 324 + 1225 + 225;
     totalGood = 2;
-    beatSum = {4, -15, 15, -30};
+    beatSum = {4, -18, 18, -35};
     beatCount = {1, 1, 1, 1};
     draw();
     // py1 = 48 + 168 = 216 -> rows are 204 (i=0), 189 (i=1), 174 (i=2), 159 (i=3), 144 (i=4)
-    CHECK(canvas.pixels[189*width + 251] == Rush);   // -15ms left chevron
-    CHECK(canvas.pixels[174*width + 413] == Drag);   // +15ms right chevron
-    // -30ms extreme alert chevron (hollow core, Alert edge)
+    CHECK(canvas.pixels[189*width + 235] == Rush);   // -18ms left chevron (332 - 97 = 235)
+    CHECK(canvas.pixels[174*width + 429] == Drag);   // +18ms right chevron (332 + 97 = 429)
+    // -35ms extreme alert chevron (hollow core, Alert edge, 332 - 189 = 143)
     bool hasAlert = false;
-    for (int dx = -6; dx <= 6; ++dx) hasAlert |= (canvas.pixels[159*width + 170 + dx] == Alert);
+    for (int dx = -6; dx <= 6; ++dx) hasAlert |= (canvas.pixels[159*width + 143 + dx] == Alert);
     CHECK(hasAlert);
-    CHECK(canvas.pixels[144*width + 386] == Pocket); // +10ms inclusive pocket edge
+    CHECK(canvas.pixels[144*width + 413] == Pocket); // +15ms inclusive pocket edge (332 + 81 = 413)
     CHECK(*std::max_element(canvas.pixels.begin(), canvas.pixels.end()) < palette.size());
+
+    // 2b. Live tolerance switching in Tab 2 updates band & totalGood without resetting hits
+    recording.hits = {{0, 4.0, 0.1}, {1, -12.0, 0.5}, {2, 15.0, 1.0}, {3, -18.0, 1.5}, {4, 24.0, 2.0}};
+    totalCount = 5;
+    count = 5;
+    history = {4, -12, 15, -18, 24};
+    totalGood = 3; // Normal ±15: 4, -12, 15
+    click(bvui::setupBtn.MW(), bvui::setupBtn.MH(), false, false);
+    click(bvui::tabView.MW(), bvui::tabView.MH(), false, false);
+    CHECK(setupOpen && setupTab == 2);
+    // Tight ±10 (tolBtns[2])
+    click(bvui::tolBtns[2].MW(), bvui::tolBtns[2].MH(), false, false);
+    CHECK(settings.tolerance == 0 && totalCount == 5 && totalGood == 1);
+    click(bvui::drawerClose.MW(), bvui::drawerClose.MH(), false, false);
+    draw();
+    CHECK(canvas.pixels[100*width + 265] == Void);
+    CHECK(canvas.pixels[100*width + 300] == PocketBg);
+    // Easy ±20 (tolBtns[0])
+    click(bvui::setupBtn.MW(), bvui::setupBtn.MH(), false, false);
+    click(bvui::tolBtns[0].MW(), bvui::tolBtns[0].MH(), false, false);
+    CHECK(settings.tolerance == 2 && totalCount == 5 && totalGood == 4);
+    click(bvui::drawerClose.MW(), bvui::drawerClose.MH(), false, false);
+    draw();
+    CHECK(canvas.pixels[100*width + 230] == PocketBg);
+    // Restore Normal ±15 (tolBtns[1]) and verify Tab 2 KO/EN render
+    click(bvui::setupBtn.MW(), bvui::setupBtn.MH(), false, false);
+    click(bvui::tolBtns[1].MW(), bvui::tolBtns[1].MH(), false, false);
+    CHECK(settings.tolerance == 1 && totalCount == 5 && totalGood == 3);
+    lang = bvui::Lang::Ko;
+    draw();
+    CHECK(*std::max_element(canvas.pixels.begin(), canvas.pixels.end()) < palette.size());
+    lang = bvui::Lang::En;
+    setupTab = 0;
+    click(bvui::drawerClose.MW(), bvui::drawerClose.MH(), false, false);
+    recording.hits.clear();
 
     // 3. KO / EN toggle renders Hangul cleanly within 16 colors
     click(bvui::langBtn.MW(), bvui::langBtn.MH(), false, false);
@@ -107,7 +143,7 @@ struct TestView : bvui::PixelView {
     CHECK(demo && !optionsOpen && !running);
     draw();
     auto frame = snapshot();
-    CHECK(frame.n == 8 && frame.good == 7 && frame.totalN == 8);
+    CHECK(frame.n == 8 && frame.good == 8 && frame.totalN == 8); // default Normal ±15 covers all 8 initial demo offsets
     click(bvui::button.MW(), bvui::button.MH(), false, false);
     CHECK(running);
     click(bvui::button.MW(), bvui::button.MH(), false, false);

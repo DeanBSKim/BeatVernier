@@ -28,6 +28,8 @@ struct App : mac::PixelHost {
     settings.selectMic(true);
     setStatusText("COREAUDIO");
     lang=[[NSUserDefaults standardUserDefaults] boolForKey:@"ko"] ? bvui::Lang::Ko : bvui::Lang::En;
+    if ([[NSUserDefaults standardUserDefaults] objectForKey:@"tolerance"])
+      settings.tolerance=std::clamp((int)[[NSUserDefaults standardUserDefaults] integerForKey:@"tolerance"],0,2);
     folder=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Logs/BeatVernier"];
     [[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
     log=fopen([[folder stringByAppendingPathComponent:@"hits-0.7.csv"] fileSystemRepresentation],"a");
@@ -71,6 +73,7 @@ struct App : mac::PixelHost {
   void onOpenLogs() override { [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:folder]]; }
   void onMark() override { if(log) { fprintf(log,"# mark %.3f\n",[[NSDate date] timeIntervalSince1970]); fflush(log); } }
   void onLangChanged() override { [[NSUserDefaults standardUserDefaults] setBool:lang==bvui::Lang::Ko forKey:@"ko"]; }
+  void onToleranceChanged() override { [[NSUserDefaults standardUserDefaults] setInteger:settings.tolerance forKey:@"tolerance"]; }
   void onToggleFullscreen() override { [NSApp.keyWindow toggleFullScreen:nil]; }
   void onSelectScale(int n) override { uiScale=n; [NSApp.keyWindow setContentSize:NSMakeSize(640*n,360*n)]; }
   void onChooseDriver() override { if (!running) selectDevice(); }

@@ -162,6 +162,10 @@ enum class Str : std::uint8_t {
   SavedTxt,
   CopiedAi,
   ExportFail,
+  ToleranceLabel,
+  TolEasy,
+  TolNormal,
+  TolTight,
   Count
 };
 
@@ -311,6 +315,10 @@ inline constexpr const char* kEn[static_cast<std::size_t>(Str::Count)] = {
   "SAVED TXT",
   "COPIED FOR AI",
   "EXPORT FAILED",
+  "POCKET BAND",
+  "EASY ±20",
+  "NORMAL ±15",
+  "TIGHT ±10",
 };
 
 inline constexpr const char* kKo[static_cast<std::size_t>(Str::Count)] = {
@@ -459,6 +467,10 @@ inline constexpr const char* kKo[static_cast<std::size_t>(Str::Count)] = {
   "TXT 저장됨",
   "AI용 복사됨",
   "내보내기 실패",
+  "판정 기준",
+  "입문 ±20",
+  "보통 ±15",
+  "정밀 ±10",
 };
 
 inline constexpr const char* tr(Lang lang, Str id) {
