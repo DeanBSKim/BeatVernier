@@ -3,6 +3,7 @@
 <plist version="1.0"><dict>
 <key>CFBundleName</key><string>BeatVernier</string>
 <key>CFBundleIdentifier</key><string>com.beomsangkim.BeatVernier</string>
+<key>CFBundleIconFile</key><string>bunny.icns</string>
 <key>CFBundleExecutable</key><string>BeatVernier</string>
 <key>CFBundleVersion</key><string>1.0.0</string>
 <key>CFBundleShortVersionString</key><string>1.0.0</string>

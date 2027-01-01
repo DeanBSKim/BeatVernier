@@ -10,7 +10,7 @@
 #include "ui/PixelView.h"
 
 namespace {
-constexpr wchar_t title[] = L"BeatVernier 1.0.0-rc1";
+constexpr wchar_t title[] = L"BeatVernier 1.0.0-rc2";
 constexpr DWORD style = WS_OVERLAPPEDWINDOW;
 enum Command { Logs=1, Mark, Refresh, Small, Large, RefreshOutput, LowLatency, Fullscreen,
                Monitor=10, Click=20, Buffer=30, Panel=40, Scan=41,
@@ -854,6 +854,7 @@ public:
     WNDCLASSW cls{};
     cls.lpfnWndProc = dispatch;
     cls.hInstance = instance;
+    cls.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(101));
     cls.hCursor = LoadCursorW(nullptr,IDC_ARROW);
     cls.lpszClassName = L"BeatVernierWin";
     if (!RegisterClassW(&cls)) return 3;

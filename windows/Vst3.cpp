@@ -1,4 +1,4 @@
-// Win64 single-component effect. The host owns the audio device and clock.
+// Win64 and macOS single-component effect. The host owns the audio device and clock.
 #include <pluginterfaces/base/ipluginbase.h>
 #include <pluginterfaces/base/ibstream.h>
 #include <pluginterfaces/gui/iplugview.h>
@@ -10,12 +10,33 @@
 #include <new>
 #include "HostTime.h"
 #include "Playback.h"
+#ifndef __APPLE__
 #include "Bitmap.h"
 #include "ExportHost.h"
 #include <commctrl.h>
 #include <windowsx.h>
+#endif
 #include "ui/Editor.h"
 #include "ui/PixelView.h"
+
+#ifdef __APPLE__
+#include "macos/PixelHost.h"
+@interface BVPluginCanvas : NSView
+@property(copy) void (^paintPixels)(CGContextRef,CGRect);
+@property(copy) void (^pressPixel)(float,float,bool,bool);
+@end
+@implementation BVPluginCanvas
+- (void)drawRect:(NSRect)rect {
+  if (self.paintPixels) self.paintPixels(NSGraphicsContext.currentContext.CGContext,self.bounds);
+}
+- (void)mouseDown:(NSEvent*)event {
+  NSPoint p=[self convertPoint:event.locationInWindow fromView:nil];
+  if (self.pressPixel && NSWidth(self.bounds)>0 && NSHeight(self.bounds)>0)
+    self.pressPixel(p.x*640/NSWidth(self.bounds),(NSHeight(self.bounds)-p.y)*360/NSHeight(self.bounds),
+                    event.modifierFlags&NSEventModifierFlagShift,event.modifierFlags&NSEventModifierFlagControl);
+}
+@end
+#endif
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
@@ -228,14 +249,22 @@ public:
   IPlugView* PLUGIN_API createView(FIDString name) override;
 };
 
-class View final : public IPlugView, private bvui::PixelView {
+#ifdef __APPLE__
+using HostView=mac::PixelHost;
+#else
+using HostView=bvui::PixelView;
+#endif
+class View final : public IPlugView, private HostView {
   std::atomic<uint32> refs{1};
   Analyzer& owner;
-  win::Bitmap bitmap;
   IPlugFrame* frame=nullptr;
+#ifdef __APPLE__
+  BVPluginCanvas* window=nil;
+  NSTimer* timer=nil;
+#else
+  win::Bitmap bitmap;
   HWND window=nullptr;
 
-  ULONGLONG pulseUntil=0;
   std::wstring lastExportFile;
 
   bool onExport(bv::ExportFormat fmt) override {
@@ -255,6 +284,8 @@ class View final : public IPlugView, private bvui::PixelView {
     win::openExportFolder(window, lastExportFile);
   }
 
+#endif
+  std::int64_t pulseUntil=0;
   void onCycleClick() override {
     const auto before=settings;
     clickLevel=(clickLevel+1)%4;
@@ -279,7 +310,7 @@ class View final : public IPlugView, private bvui::PixelView {
   void updateClock() {
     sessionRate = owner.clockRate.load();
     unsigned bus=owner.pulseBus.exchange(0,std::memory_order_relaxed);
-    const auto now=GetTickCount64();
+    const auto now=std::chrono::duration_cast<std::chrono::milliseconds>(bvui::Clock::now().time_since_epoch()).count();
     if (bus) pulseUntil=now+125;
     else if (now<pulseUntil) bus=clickPulse;
     if (!running || !clickLevel || demo || calibrating) bus=0;
@@ -297,7 +328,11 @@ class View final : public IPlugView, private bvui::PixelView {
     uiScale = (factor == 2) ? 2 : 1;
     const int w = pixel::width * uiScale;
     const int h = pixel::height * uiScale;
+#ifdef __APPLE__
+    [window setFrameSize:NSMakeSize(w,h)];
+#else
     if (window) SetWindowPos(window, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER);
+#endif
     if (frame) {
       ViewRect r(0, 0, w, h);
       frame->resizeView(this, &r);
@@ -308,22 +343,31 @@ class View final : public IPlugView, private bvui::PixelView {
   void onSelectScale(int factor) override { applyScale(factor); }
   void onToggleFullscreen() override { applyScale(uiScale == 1 ? 2 : 1); }
 
+  void press(float x,float y,bool shift,bool ctrl) {
+    const auto before=settings;
+    const unsigned pattern=rhythm, level=clickLevel;
+    const bool aux=separateClick;
+    click(x,y,shift,ctrl);
+    publishClick();
+    if (owner.handler && (before!=settings || pattern!=rhythm || level!=clickLevel || aux!=separateClick))
+      owner.handler->setDirty(true);
+  }
+  void detach() {
+    owner.clickControls=0;
+    input.stop();
+    running=calibrating=measuringNoise=false;
+    owner.editor=nullptr;
+  }
+#ifndef __APPLE__
   static LRESULT CALLBACK dispatch(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR ptr) {
     auto& self=*reinterpret_cast<View*>(ptr);
     switch (msg) {
       case WM_PAINT: self.bitmap.paint(hwnd,self.canvas); return 0;
       case WM_ERASEBKGND: return 1;
       case WM_LBUTTONDOWN: {
-        const auto before=self.settings;
-        const unsigned rhythm=self.rhythm, level=self.clickLevel;
-        const bool aux=self.separateClick;
         int cx=0, cy=0;
         if (win::Bitmap::toCanvas(hwnd,GET_X_LPARAM(l),GET_Y_LPARAM(l),cx,cy))
-          self.click(float(cx),float(cy),GetKeyState(VK_SHIFT)<0,GetKeyState(VK_CONTROL)<0);
-        self.publishClick();
-        if (self.owner.handler && (before!=self.settings || rhythm!=self.rhythm ||
-            level!=self.clickLevel || aux!=self.separateClick))
-          self.owner.handler->setDirty(true);
+          self.press(cx,cy,GetKeyState(VK_SHIFT)<0,GetKeyState(VK_CONTROL)<0);
         [[fallthrough]];
       }
       case WM_TIMER:
@@ -336,15 +380,13 @@ class View final : public IPlugView, private bvui::PixelView {
       case WM_NCDESTROY:
         KillTimer(hwnd,1);
         RemoveWindowSubclass(hwnd,dispatch,id);
-        self.owner.clickControls=0;
-        self.input.stop();
-        self.running=self.calibrating=self.measuringNoise=false;
-        self.owner.editor=nullptr;
+        self.detach();
         self.window=nullptr;
         break;
     }
     return DefSubclassProc(hwnd,msg,w,l);
   }
+#endif
 public:
   void restore() {
     clickLevel=owner.savedLevel;
@@ -354,13 +396,21 @@ public:
     publishClick();
   }
 
-  explicit View(Analyzer& a) : PixelView(a.input,a.settings),owner(a) {
+#ifdef __APPLE__
+  explicit View(Analyzer& a) : HostView(a.input,a.settings,"macOS VST3"),owner(a) {
+#else
+  explicit View(Analyzer& a) : HostView(a.input,a.settings),owner(a) {
+#endif
     owner.addRef();
     isStandalone = false;
     exportSupported = true;
     exportHasFolder = true;
     pluginClick=true;
+#ifdef __APPLE__
+    lang=bvui::Lang::Ko;
+#else
     lang = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_KOREAN ? bvui::Lang::Ko : bvui::Lang::En;
+#endif
   }
   ~View() { removed(); owner.release(); }
   tresult PLUGIN_API queryInterface(const TUID id,void** obj) override {
@@ -371,6 +421,40 @@ public:
   }
   uint32 PLUGIN_API addRef() override { return ++refs; }
   uint32 PLUGIN_API release() override { auto n=--refs; if (!n) delete this; return n; }
+#ifdef __APPLE__
+  tresult PLUGIN_API isPlatformTypeSupported(FIDString type) override {
+    return type && !std::strcmp(type,kPlatformTypeNSView) ? kResultOk : kResultFalse;
+  }
+  tresult PLUGIN_API attached(void* parent,FIDString type) override {
+    if (!parent || owner.editor || isPlatformTypeSupported(type)!=kResultOk) return kResultFalse;
+    window=[[BVPluginCanvas alloc] initWithFrame:NSMakeRect(0,0,640*uiScale,360*uiScale)];
+    window.paintPixels=^(CGContextRef ctx,CGRect rect){ this->paint(ctx,rect); };
+    window.pressPixel=^(float x,float y,bool shift,bool ctrl){ this->press(x,y,shift,ctrl); };
+    owner.editor=this;
+    owner.pulseBus=0;
+    nextMeter={};
+    restore();
+    draw();
+    [(__bridge NSView*)parent addSubview:window];
+    timer=[NSTimer scheduledTimerWithTimeInterval:.02 repeats:YES block:^(NSTimer* t){
+      this->updateClock();
+      if (this->changed()) { this->draw(); this->window.needsDisplay=YES; }
+    }];
+    return kResultOk;
+  }
+  tresult PLUGIN_API removed() override {
+    if (window) {
+      [timer invalidate];
+      timer=nil;
+      window.paintPixels=nil;
+      window.pressPixel=nil;
+      [window removeFromSuperview];
+      window=nil;
+      detach();
+    }
+    return kResultOk;
+  }
+#else
   tresult PLUGIN_API isPlatformTypeSupported(FIDString type) override {
     return type && !std::strcmp(type,kPlatformTypeHWND)?kResultOk:kResultFalse;
   }
@@ -395,6 +479,7 @@ public:
     return kResultOk;
   }
   tresult PLUGIN_API removed() override { if (window) DestroyWindow(window); return kResultOk; }
+#endif
   tresult PLUGIN_API getSize(ViewRect* r) override {
     if (!r) return kInvalidArgument;
     *r=ViewRect(0,0,pixel::width*uiScale,pixel::height*uiScale);
@@ -404,10 +489,14 @@ public:
     if (!r) return kInvalidArgument;
     uiScale = (r->getWidth() >= pixel::width * 2 - 80) ? 2 : 1;
     dirty = true;
+#ifdef __APPLE__
+    [window setFrameSize:NSMakeSize(r->getWidth(),r->getHeight())];
+#else
     if (window) {
       SetWindowPos(window, nullptr, 0, 0, r->getWidth(), r->getHeight(), SWP_NOMOVE | SWP_NOZORDER);
       InvalidateRect(window, nullptr, FALSE);
     }
+#endif
     return kResultOk;
   }
   tresult PLUGIN_API onWheel(float) override { return kResultFalse; }
@@ -482,6 +571,12 @@ public:
 };
 Factory factory;
 }
+#ifdef __APPLE__
+extern "C" bool bundleEntry(CFBundleRef) { return true; }
+extern "C" bool bundleExit() { return true; }
+extern "C" IPluginFactory* GetPluginFactory() { return &factory; }
+#else
 extern "C" __declspec(dllexport) bool InitDll() { return true; }
 extern "C" __declspec(dllexport) bool ExitDll() { return true; }
 extern "C" __declspec(dllexport) IPluginFactory* PLUGIN_API GetPluginFactory() { return &factory; }
+#endif

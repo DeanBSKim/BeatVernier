@@ -1,8 +1,8 @@
 # BeatVernier
 
-[한국어](README.md) · **English**
+[한국어](README.md) · **English** · **1.0 RC2** · Release candidate
 
-BeatVernier is a practice tool for bass players. Play a note and it shows how early or late you were. There is a Windows standalone app and a VST3 plug-in for DAWs, and you can also build it on macOS and Linux.
+BeatVernier is a practice tool for bass players. Play a note and it shows how early or late you were. There is a standalone app and a VST3 plug-in for Windows and macOS, plus Linux builds.
 
 ![BeatVernier demo view with the last eight notes plotted around the 0 ms line](docs/demo-en.png)
 
@@ -14,19 +14,17 @@ BeatVernier is a practice tool for bass players. Play a note and it shows how ea
 
 ## Install
 
-This is the 1.0 release candidate (RC1). There is no ready-made download yet, so for now you need to build it from source.
+Download **1.0 RC2** from [GitHub Releases](https://github.com/beomsangkim/BeatVernier/releases). GitHub’s **Code → Download ZIP** contains [source code](docs/build.md).
 
 | System | How |
 |---|---|
-| Windows 10 or 11, x64 | Build the [standalone app and VST3](docs/build.md) with Visual Studio 2022 and CMake |
-| macOS 12 or later | Install Xcode Command Line Tools and run `bash macos/build.command`. Set your interface as the default input and allow microphone access. |
-| Linux | Build the [standalone app, CLAP or VST3](docs/build.md). The standalone app shows the beat on screen only. |
+| Windows 10 or 11, x64 | Close your DAW, run `BeatVernier-Setup.exe` and select **English**. The standalone app and VST3 are checked by default. The desktop shortcut is optional. Launch BeatVernier from Start. |
+| macOS 12 or later (Intel · Apple Silicon) | Open `BeatVernier.dmg`. Drag `BeatVernier.app` to Applications. In Finder, press Shift-Command-G and copy `BeatVernier.vst3` to `~/Library/Audio/Plug-Ins/VST3` (create the folder if missing). [Installation guide](macos/Install.txt) |
+| Linux, x86-64 | Download the Linux archive from Releases or build the [standalone app, CLAP or VST3](docs/build.md). The standalone app shows the beat on screen only. |
 
-The build guide is in Korean, but the commands can be copied as they are.
+If you downloaded the portable Windows ZIP, extract all of it and run `BeatVernier.exe`.
 
-If you already have the Windows package, extract all of it and run `BeatVernier.exe`.
-
-The Visual Studio build has not been confirmed on a real Windows machine yet, and testing on audio interfaces, DAWs and real Macs is still incomplete. If something breaks, please [open an issue](https://github.com/beomsangkim/BeatVernier/issues/new).
+Windows code signing and Apple notarization are pending, so your OS may block this test build. Testing across audio interfaces, DAWs and real Macs is still in progress. If something breaks, please [open an issue](https://github.com/beomsangkim/BeatVernier/issues/new).
 
 ## Your first practice session
 
@@ -59,9 +57,9 @@ You choose which beats you hear separately from which beats are scored. The numb
 
 ## Use it in your DAW
 
-The plug-in is for Windows x64 DAWs that load VST3 audio effects. It has not been tested in every DAW.
+The plug-in works in Windows x64 and macOS DAWs that load **VST3 audio effects**. AU for Logic Pro and GarageBand is not included. It has not been tested in every DAW.
 
-1. Close your DAW, run `Install-VST3.cmd` from the VST3 package, then reopen the DAW and rescan plug-ins. If you built it yourself, follow the [build guide](docs/build.md).
+1. Install the VST3 with `BeatVernier-Setup.exe` or `BeatVernier.dmg` as described above, then reopen your DAW and rescan plug-ins. For the portable ZIP, close your DAW and run `Install-VST3.cmd`. If you built it yourself, follow the [build guide](docs/build.md).
 2. Add **BeatVernier** as an effect on your bass track and enable input monitoring. Some DAWs also need the track armed. Keep the plug-in window open while you practice.
 3. To play along with a song, choose **DAW** mode and start playback. To use only the metronome, press **+ CLICK**.
 
@@ -70,7 +68,7 @@ The plug-in is for Windows x64 DAWs that load VST3 audio effects. It has not bee
 <details>
 <summary>Plug-in missing, no click, or an older project that uses BeatVernier Click</summary>
 
-- Add `%LOCALAPPDATA%\Programs\Common\VST3` to your DAW's VST3 search paths and rescan. In REAPER, open Preferences → Plug-ins → VST → Edit path list → Add, then select **Re-scan**.
+- On Windows, add `%LOCALAPPDATA%\Programs\Common\VST3` to your DAW's VST3 search paths and rescan. In REAPER, open Preferences → Plug-ins → VST → Edit path list → Add, then select **Re-scan**.
 - With playback stopped, you only hear the click if your DAW keeps processing audio on the track.
 - **BeatVernier Click** has the same click feature. If a project was saved with that name, install that edition.
 
@@ -86,7 +84,7 @@ BeatVernier does not record your playing or upload your logs automatically.
 
 ## More
 
-These pages are in Korean: [detailed guide](docs/guide.md) · [design and benchmark notes](docs/background.md) · [test results](docs/validation.md)
+These pages are in Korean: [detailed guide](docs/guide.md) · [design and benchmark notes](docs/background.md) · [test results](docs/validation.md) · [build commands](docs/build.md) · [report an issue](https://github.com/beomsangkim/BeatVernier/issues/new)
 
 <details>
 <summary>Implementation and credits</summary>
@@ -95,7 +93,7 @@ BeatVernier started as a way to check a note's timing without stopping to zoom i
 
 The [C++20 analysis engine](Timing.h) finds where each note starts and compares it with the timing grid. The Windows standalone app is about 340 KiB and each VST3 module is about 292 KiB. The plug-in reports zero added samples of latency to the host. Your interface and driver still add their own. External code used in the build is listed in [Dependencies.cmake](cmake/Dependencies.cmake).
 
-Bass onset detection was evaluated with the [IDMT-SMT-Bass-Single-Track dataset](https://doi.org/10.5281/zenodo.7544099). Thanks to Jakob Abeßer and Fraunhofer IDMT for publishing it. The recordings and annotations are not redistributed.
+Thanks to Jakob Abeßer and Fraunhofer IDMT for publishing the [IDMT-SMT-Bass-Single-Track dataset](https://doi.org/10.5281/zenodo.7544099), and to Hegel Pedroza et al. for publishing [Guitar-TECHS](https://zenodo.org/records/14963133) (ICASSP 2025, `CC BY 4.0`), used to evaluate bass and electric guitar onset detection. The recordings and annotations are not redistributed.
 
 </details>
 

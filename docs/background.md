@@ -27,7 +27,7 @@ Scarlett Solo 4세대에서 **48kHz·64샘플 ASIO**로 연주한 사용자는 �
 
 ## 실연주 베이스 DI 검증 및 감사의 말 (IDMT-SMT-Bass-Single-Track)
 
-> 아래 측정은 0.9 연타 검출 변경 전 결과입니다. RC1의 실연주 정확도는 아직 측정하지 않았습니다.
+> `1.0.0-rc2`(`3ebfa59`)에서 0.9 연타 검출 규칙을 포함해 재측정했으며 `RAW` F1 `98.68%`, `−12 dBFS` `97.20%`, `−6 dBFS` `96.89%`로 회귀가 없음을 확인했습니다.
 
 ### 활용 방식
 외부 공개 평가 데이터셋 **IDMT-SMT-Bass-Single-Track**(17개 모노 일렉트릭 베이스 단선율, 총 948타; 핑거 `FS`·피크 `PK`·뮤트 `MU`·슬랩 썸 `ST`·슬랩 플럭 `SP` 및 데드노트 `DN`·하모닉스 `HA`·슬라이드 `SL`·비브라토 `VI`·벤딩 `BE` 포함)을 오프라인 성능 검증에 사용했습니다.
@@ -59,3 +59,18 @@ Scarlett Solo 4세대에서 **48kHz·64샘플 ASIO**로 연주한 사용자는 �
 
 - **데이터셋 출처:** Jakob Abeßer (Fraunhofer IDMT), *IDMT-SMT-Bass-Single-Track Dataset*, Zenodo, DOI: [10.5281/zenodo.7544099](https://doi.org/10.5281/zenodo.7544099) (Zenodo 표기 `CC BY-NC-ND 4.0`, 배포 PDF 내 `CC BY-SA 4.0`; 본 저장소는 원본 오디오·주석 파일을 재배포하지 않으며 공개 성능 평가 목적으로만 사용했습니다.)
 - **인용 논문:** J. Abeßer, P. Kramer, C. Dittmar, G. Schuller, *"Parametric Audio Coding of Bass Guitar Recordings using a Tuned Physical Modeling Algorithm"*, Proceedings of the 16th International Conference on Digital Audio Effects (DAFx-13), 2013.
+
+## 일렉기타 실연주 검증 및 감사의 말 (Guitar-TECHS)
+
+`1.0.0-rc2`에서 외부 공개 **Guitar-TECHS** 데이터셋(`P1_scales`, `P1_techniques`, `P3_music`, DI 및 앰프 마이크)으로 일렉기타 성능을 검증하고, 별도 모드 전환 없이 동작하는 **조건부 1.8 kHz 피킹 대역**을 [`Onset.h`](../Onset.h)에 추가했습니다. 원본 녹음과 MIDI는 저장소에 포함하지 않으며, [`tools/bench_guitar_techs.py`](../tools/bench_guitar_techs.py)로 재현할 수 있습니다.
+
+- **조건부 동작:** `320 Hz` 이상 서스테인이 광대역 대비 크게 남아 있을 때(`transient.background >= 0.45 * wide.background && transient.sustained >= 0.10 * recentPeak`)만 1.8 kHz 4차 HPF 피킹 경로가 자동 개입해, 저음역 베이스의 오검출 방어를 해치지 않습니다.
+- **베이스(IDMT-SMT-Bass) 유지:** `RAW` `98.68%`, `−12 dBFS` `97.20%`, `−6 dBFS` `96.79%`(`PK` `162/162` 100%).
+- **120 BPM 스케일(`P1_scales`, 12키, `dedup`):** DI F1 **`95.25%`**(Rec `98.9%`, IOI 중앙값 `498.00 ms`), 앰프 마이크 F1 **`96.35%`**(Rec `98.7%`).
+- **주법(`P1_techniques`, 5종):** 2밴드 RC2와 동일하게 `PalmMute` F1 **`99.28%`**(FP `0`), `Vibrato` **`97.78%`**, `PinchHarmonics` **`95.95%`**, `Harmonics` **`87.27%`**(FP `0`).
+- **자유 실전 연주(`P3_music`, 12곡):** DI `716 → 784타`(F1 **`62.26% → 65.88%`**, +3.62%p), 앰프 마이크 `712 → 766타`(F1 **`61.91% → 64.81%`**, +2.90%p). 세부 비교 표는 [검증 결과](validation.md)에서 확인할 수 있습니다.
+
+실제 일렉기타 DI·앰프 마이크 녹음과 주법별 주석을 `CC BY 4.0`으로 공개해 주셔서 실기 테스트에 앞선 객관적 검증을 가능하게 해 주신 **Hegel Pedroza, Termeh Taheri, Wallace Abreu, Ryan M. Corey, Iran R. Roman** 연구진께 진심으로 감사드립니다.
+
+- **데이터셋 출처:** *Guitar-TECHS*, Zenodo, [10.5281/zenodo.14963133](https://zenodo.org/records/14963133) (`CC BY 4.0`, 원본 오디오·MIDI·영상 미재배포)
+- **인용 논문:** H. Pedroza, W. Abreu, R. M. Corey, I. R. Roman, *"Guitar-TECHS: An Electric Guitar Dataset Covering Techniques, Musical Excerpts, Chords and Scales Using a Diverse Array of Hardware"*, IEEE ICASSP 2025.

@@ -1,8 +1,8 @@
 # BeatVernier
 
-**한국어** · [English](README.en.md)
+**한국어** · [English](README.en.md) · **1.0 RC2** · 출시 후보판
 
-베이스를 치면 각 음이 박보다 얼마나 빨랐는지, 늦었는지 바로 보여 주는 연습 도구입니다. Windows 독립 앱과 DAW용 VST3 플러그인이 있고, macOS와 Linux에서도 빌드할 수 있습니다.
+베이스를 치면 각 음이 박보다 얼마나 빠랐는지, 늦었는지 바로 보여 주는 연습 도구입니다. Windows와 macOS 독립 앱과 DAW용 VST3 플러그인이 있고, Linux에서도 쓸 수 있습니다.
 
 ![최근에 친 음 여덟 개가 0 ms 선 주변에 표시된 BeatVernier 예시 화면](docs/demo-ko.png)
 
@@ -14,17 +14,17 @@
 
 ## 설치
 
-1.0 출시 후보(RC1)이며, 아직 내려받을 수 있는 실행 파일을 올리지 않았습니다. 지금은 소스를 직접 빌드해야 합니다.
+**1.0 RC2** 실행 파일은 [GitHub Releases](https://github.com/beomsangkim/BeatVernier/releases)에서 받을 수 있습니다. GitHub의 **Code → Download ZIP**은 [소스 코드](docs/build.md)입니다.
 
 | 환경 | 방법 |
 |---|---|
-| Windows 10·11 x64 | Visual Studio 2022와 CMake로 [독립 앱과 VST3 빌드](docs/build.md) |
-| macOS 12 이상 | Xcode Command Line Tools를 설치하고 `bash macos/build.command` 실행 ([안내](macos/README-KO.md)) |
-| Linux | [독립 앱, CLAP, VST3 빌드](docs/build.md). 독립 앱의 박자는 화면으로만 표시됩니다. |
+| Windows 10·11 x64 | DAW를 닫고 `BeatVernier-Setup.exe`를 실행하세요. 독립 앱과 VST3가 기본 선택됩니다. 바탕 화면 바로가기는 선택 사항입니다. **English**를 누르면 선택을 유지한 채 영어로 전환합니다. 설치 후 시작 메뉴에서 BeatVernier를 여세요. |
+| macOS 12 이상 (Intel · Apple Silicon) | `BeatVernier.dmg`를 엽니다. `BeatVernier.app`은 Applications로, `BeatVernier.vst3`는 Finder에서 ⇧⌘G로 연 `~/Library/Audio/Plug-Ins/VST3` 폴더로 복사하세요. 폴더가 없으면 직접 만드세요. [한영 설치 안내](macos/Install.txt) · [macOS 독립 앱](macos/README-KO.md) |
+| Linux x86-64 | Releases의 Linux 압축 파일을 받거나 [독립 앱, CLAP, VST3를 빌드](docs/build.md)하세요. 독립 앱의 박자는 화면으로만 표시됩니다. |
 
-이미 Windows 패키지를 받았다면 압축을 모두 풀고 `BeatVernier.exe`를 실행하세요.
+포터블 Windows 패키지를 받았다면 압축을 모두 풀고 `BeatVernier.exe`를 실행하세요.
 
-Visual Studio 빌드는 아직 실제 Windows에서 확인하지 못했습니다. 여러 오디오 인터페이스와 DAW, 실제 Mac에서도 확인할 것이 남아 있습니다. 문제가 생기면 [알려 주세요](https://github.com/beomsangkim/BeatVernier/issues/new).
+RC2는 Windows 코드 서명과 Apple 공증 전 시험판으로, 운영체제가 실행을 제한할 수 있습니다. 여러 오디오 인터페이스와 DAW, 실제 Mac에서 확인이 남아 있습니다. 문제가 생기면 [알려 주세요](https://github.com/beomsangkim/BeatVernier/issues/new).
 
 ## 처음 연습하기
 
@@ -59,9 +59,9 @@ ASIO, 버퍼, 지연 설정은 [Windows 소리 설정](windows/START-HERE-KO.txt
 
 ## DAW에서 쓰기
 
-VST3 오디오 이펙트를 지원하는 Windows x64용 DAW에서 쓸 수 있습니다. 모든 DAW에서 확인하지는 못했습니다.
+Windows x64와 macOS에서 **VST3 오디오 이펙트**를 지원하는 DAW에서 쓸 수 있습니다. Logic Pro와 GarageBand용 AU는 포함하지 않습니다. 모든 DAW에서 확인하지는 못했습니다.
 
-1. DAW를 닫고 VST3 패키지의 `Install-VST3.cmd`를 실행한 뒤, DAW를 다시 열어 플러그인을 검색합니다. 직접 빌드했다면 [빌드 안내](docs/build.md)를 따르세요.
+1. 위 설치 안내대로 `BeatVernier-Setup.exe` 또는 `BeatVernier.dmg`로 VST3를 설치한 뒤, DAW를 다시 열어 플러그인을 검색합니다. 포터블 ZIP을 받았다면 DAW를 닫고 `Install-VST3.cmd`를 실행하세요. 직접 빌드했다면 [빌드 안내](docs/build.md)를 따르세요.
 2. 베이스 트랙에 이펙트로 **BeatVernier**를 넣고 입력 모니터링을 켭니다. DAW에 따라 녹음 대기도 켜야 합니다. 연습하는 동안 플러그인 창은 열어 두세요.
 3. 곡에 맞출 때는 **DAW** 모드에서 프로젝트를 재생합니다. 메트로놈만 쓸 때는 **+ 클릭 켜기**를 누릅니다.
 
@@ -70,7 +70,7 @@ VST3 오디오 이펙트를 지원하는 Windows x64용 DAW에서 쓸 수 있습
 <details>
 <summary>플러그인이 안 보이거나 클릭이 안 들릴 때, BeatVernier Click을 쓰던 프로젝트</summary>
 
-- DAW의 VST3 검색 경로에 `%LOCALAPPDATA%\Programs\Common\VST3`를 추가하고 다시 검색하세요. REAPER에서는 Ctrl+P → Plug-ins → VST → Edit path list → Add로 추가한 뒤 **Re-scan**을 누릅니다.
+- Windows에서 DAW의 VST3 검색 경로에 `%LOCALAPPDATA%\Programs\Common\VST3`를 추가하고 다시 검색하세요. REAPER에서는 Ctrl+P → Plug-ins → VST → Edit path list → Add로 추가한 뒤 **Re-scan**을 누릅니다.
 - 프로젝트가 멈춰 있을 때는 DAW가 트랙 오디오를 계속 처리해야 클릭이 들립니다.
 - **BeatVernier Click**에도 같은 클릭 기능이 있습니다. 이 이름으로 저장한 프로젝트가 있다면 [Click 버전](windows/Click-KO.txt)을 설치하세요.
 
@@ -88,7 +88,7 @@ CSV가 여러 개 모이면 [trends.html](tools/trends.html)을 컴퓨터에 내
 
 ## 더 보기
 
-[자세한 사용법](docs/guide.md) · [연주 피드백 양식](docs/feedback.md) · [개발 배경](docs/background.md) · [검증 결과](docs/validation.md)
+[자세한 사용법](docs/guide.md) · [연주 피드백 양식](docs/feedback.md) · [개발 배경](docs/background.md) · [검증 결과](docs/validation.md) · [문제 신고](https://github.com/beomsangkim/BeatVernier/issues/new)
 
 <details>
 <summary>구현과 출처</summary>
@@ -97,7 +97,7 @@ CSV가 여러 개 모이면 [trends.html](tools/trends.html)을 컴퓨터에 내
 
 C++20으로 만든 [분석 코어](Timing.h)가 음의 시작점을 찾아 기준 박과 비교합니다. Windows 독립 앱은 약 340 KiB, VST3는 약 292 KiB입니다. 플러그인이 호스트에 보고하는 추가 지연은 0샘플이며, 장치와 드라이버의 지연은 남습니다. 빌드에 쓰는 외부 코드는 [의존성 목록](cmake/Dependencies.cmake)에 있습니다.
 
-음 검출 평가에는 [IDMT-SMT-Bass-Single-Track](https://doi.org/10.5281/zenodo.7544099)을 썼습니다. 데이터를 공개해 주신 Jakob Abeßer와 Fraunhofer IDMT 연구진께 감사드립니다. 원본 녹음과 주석은 배포하지 않습니다.
+실연주 검증에 사용한 [IDMT-SMT-Bass-Single-Track](https://doi.org/10.5281/zenodo.7544099)(Jakob Abeßer, Fraunhofer IDMT)과 [Guitar-TECHS](https://zenodo.org/records/14963133)(Hegel Pedroza 외, ICASSP 2025, `CC BY 4.0`)를 공개해 주신 연구진께 감사드립니다. 원본 녹음과 주석은 배포하지 않습니다.
 
 </details>
 
