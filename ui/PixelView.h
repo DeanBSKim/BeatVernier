@@ -94,7 +94,7 @@ class PixelView : public Editor {
     c.text(46, 14, "BEAT", Bright, 2);
     c.text(94, 14, "VERNIER", Pocket, 2);
 
-    if (pluginClick) c.text(47,30,"VST3 1.0.0-rc2",Muted,1);
+    if (pluginClick) c.text(47,30,"VST3 1.0",Muted,1);
 
     // Quiet hardware/status pill (clickable -> Setup)
     const char* pill = demo ? s(Str::DemoBadge) :

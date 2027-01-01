@@ -1,4 +1,4 @@
-BeatVernier 1.0 RC2  /  macOS 12+  /  Intel + Apple Silicon
+BeatVernier 1.0  /  macOS 12+  /  Intel + Apple Silicon
 
 한국어
 독립 앱과 플러그인 중 필요한 항목만 복사하세요.
@@ -7,7 +7,7 @@ BeatVernier 1.0 RC2  /  macOS 12+  /  Intel + Apple Silicon
   폴더가 없으면 만든 뒤 BeatVernier.vst3를 복사하고 DAW에서 다시 검색하세요.
 • 두 앱 모두 상단 언어 버튼으로 한국어와 영어를 전환합니다.
 • VST3 지원 DAW가 필요합니다. Logic Pro와 GarageBand용 AU는 포함하지 않습니다.
-• Apple 공증 전 시험판이라 실행이 제한될 수 있습니다.
+• Apple 공증 전이라 실행이 제한될 수 있습니다.
 
 English
 Install either or both components.
@@ -16,4 +16,4 @@ Install either or both components.
   Create the folder if missing, copy BeatVernier.vst3 into it and rescan in your DAW.
 • Switch between Korean and English in the top bar.
 • Requires a VST3 host. No AU plug-in for Logic Pro or GarageBand is included.
-• This test build is not notarized. macOS may block it.
+• This build is not notarized. macOS may block it.

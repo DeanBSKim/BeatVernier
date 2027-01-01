@@ -185,6 +185,14 @@ int main(int argc,char** argv) {
   auto leave=reinterpret_cast<bool(*)()>(GetProcAddress(lib,"ExitDll"));
   CHECK(init && factory && leave && init());
   auto* f=factory();
+  PFactoryInfo vendor{};
+  CHECK(f && f->getFactoryInfo(&vendor)==kResultOk && !std::strcmp(vendor.vendor,"BeatVernier"));
+  IPluginFactory2* extended=nullptr;
+  CHECK(f->queryInterface(IPluginFactory2_iid,(void**)&extended)==kResultOk);
+  PClassInfo2 details{};
+  CHECK(extended->getClassInfo2(0,&details)==kResultOk);
+  CHECK(!std::strcmp(details.vendor,"BeatVernier") && !std::strcmp(details.version,"1.0"));
+  extended->release();
   PClassInfo info{};
   CHECK(f && f->getClassInfo(0,&info)==kResultOk && !std::strcmp(info.name,argc==3 ? argv[2] : "BeatVernier"));
   IComponent* component=nullptr;

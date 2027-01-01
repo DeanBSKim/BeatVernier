@@ -1,6 +1,6 @@
 # BeatVernier
 
-**한국어** · [English](README.en.md) · **1.0 RC2** · 출시 후보판
+**한국어** · [English](README.en.md) · **1.0**
 
 베이스를 치면 각 음이 박보다 얼마나 빠랐는지, 늦었는지 바로 보여 주는 연습 도구입니다. Windows와 macOS 독립 앱과 DAW용 VST3 플러그인이 있고, Linux에서도 쓸 수 있습니다.
 
@@ -14,17 +14,17 @@
 
 ## 설치
 
-**1.0 RC2** 실행 파일은 [GitHub Releases](https://github.com/beomsangkim/BeatVernier/releases)에서 받을 수 있습니다. GitHub의 **Code → Download ZIP**은 [소스 코드](docs/build.md)입니다.
+**1.0** 실행 파일은 [GitHub Releases](https://github.com/beomsangkim/BeatVernier/releases)에서 받을 수 있습니다. GitHub의 **Code → Download ZIP**은 [소스 코드](docs/build.md)입니다.
 
 | 환경 | 방법 |
 |---|---|
-| Windows 10·11 x64 | DAW를 닫고 `BeatVernier-Setup.exe`를 실행하세요. 독립 앱과 VST3가 기본 선택됩니다. 바탕 화면 바로가기는 선택 사항입니다. **English**를 누르면 선택을 유지한 채 영어로 전환합니다. 설치 후 시작 메뉴에서 BeatVernier를 여세요. |
+| Windows 10·11 x64 | DAW를 닫고 `BeatVernier-Setup.exe`를 실행하세요. 독립 앱과 VST3가 기본 선택됩니다. 바탕화면 아이콘이 필요 없으면 **바탕화면에 아이콘 만들기**를 해제하세요. **English**를 누르면 선택을 유지한 채 영어로 전환합니다. 설치 후 시작 메뉴에서 BeatVernier를 여세요. |
 | macOS 12 이상 (Intel · Apple Silicon) | `BeatVernier.dmg`를 엽니다. `BeatVernier.app`은 Applications로, `BeatVernier.vst3`는 Finder에서 ⇧⌘G로 연 `~/Library/Audio/Plug-Ins/VST3` 폴더로 복사하세요. 폴더가 없으면 직접 만드세요. [한영 설치 안내](macos/Install.txt) · [macOS 독립 앱](macos/README-KO.md) |
 | Linux x86-64 | Releases의 Linux 압축 파일을 받거나 [독립 앱, CLAP, VST3를 빌드](docs/build.md)하세요. 독립 앱의 박자는 화면으로만 표시됩니다. |
 
 포터블 Windows 패키지를 받았다면 압축을 모두 풀고 `BeatVernier.exe`를 실행하세요.
 
-RC2는 Windows 코드 서명과 Apple 공증 전 시험판으로, 운영체제가 실행을 제한할 수 있습니다. 여러 오디오 인터페이스와 DAW, 실제 Mac에서 확인이 남아 있습니다. 문제가 생기면 [알려 주세요](https://github.com/beomsangkim/BeatVernier/issues/new).
+Windows 코드 서명과 Apple 공증을 받기 전이므로 운영체제가 실행을 제한할 수 있습니다. 여러 오디오 인터페이스와 DAW, 실제 Mac에서 확인이 남아 있습니다. 문제가 생기면 [알려 주세요](https://github.com/beomsangkim/BeatVernier/issues/new).
 
 ## 처음 연습하기
 

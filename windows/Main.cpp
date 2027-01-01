@@ -10,7 +10,7 @@
 #include "ui/PixelView.h"
 
 namespace {
-constexpr wchar_t title[] = L"BeatVernier 1.0.0-rc2";
+constexpr wchar_t title[] = L"BeatVernier 1.0";
 constexpr DWORD style = WS_OVERLAPPEDWINDOW;
 enum Command { Logs=1, Mark, Refresh, Small, Large, RefreshOutput, LowLatency, Fullscreen,
                Monitor=10, Click=20, Buffer=30, Panel=40, Scan=41,
