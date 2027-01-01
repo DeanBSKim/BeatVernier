@@ -1,0 +1,347 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v1.0.0-rc2 or v1.0.0)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark as pre-release (auto-detected on tag push)'
+        required: false
+        default: true
+        type: boolean
+      title:
+        description: 'Optional release title'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+
+jobs:
+  windows:
+    name: Windows x64 + Setup.exe
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install MinGW-w64, NSIS, and build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-x86-64-posix nsis cmake ninja-build zip
+
+      - name: Run standalone C++ unit tests
+        run: |
+          mkdir -p build/tests
+          for t in timing onset playback duplex export pixels; do
+            g++ -O2 -std=c++20 -I. -DBV_PIXEL "tests/$t.cpp" -o "build/tests/$t"
+            "build/tests/$t"
+          done
+
+      - name: Build Windows x64 binaries and bilingual installer
+        run: |
+          cmake -S . -B build/win64 -G Ninja \
+            -DCMAKE_BUILD_TYPE=MinSizeRel \
+            -DCMAKE_SYSTEM_NAME=Windows \
+            -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix \
+            -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix \
+            -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres \
+            -DBV_WINDOWS_VST3=ON \
+            -DBV_LLD=OFF
+          cmake --build build/win64
+          cmake --build build/win64 --target BeatVernier-click
+          bash packaging/windows.sh
+          file build/win64/out/BeatVernier-Setup.exe | grep -q "PE32+.*x86-64"
+
+      - name: Package Windows release assets
+        run: |
+          set -euo pipefail
+          VER="${RELEASE_TAG#v}"
+          OUT="build/win64/out"
+          STAGE="build/stage-win"
+          mkdir -p dist "$STAGE"
+
+          cp "$OUT/BeatVernier-Setup.exe" dist/BeatVernier-Setup.exe
+
+          python3 - <<PY
+          import pathlib, shutil, zipfile, os
+
+          ver = os.environ["RELEASE_TAG"].removeprefix("v")
+          out = pathlib.Path("build/win64/out")
+          stage = pathlib.Path("build/stage-win")
+          dist = pathlib.Path("dist")
+
+          def copy_crlf(src, dst):
+              data = pathlib.Path(src).read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+              pathlib.Path(dst).write_bytes(data)
+
+          def make_zip(src_dir, zip_path):
+              with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                  for p in sorted(src_dir.rglob("*")):
+                      zf.write(p, p.relative_to(stage))
+
+          # Standalone portable ZIP
+          wdir = stage / f"BeatVernier-{ver}-Windows-x64"
+          (wdir / "licenses").mkdir(parents=True, exist_ok=True)
+          shutil.copy2(out / "BeatVernier.exe", wdir / "BeatVernier.exe")
+          copy_crlf("windows/START-HERE-KO.txt", wdir / "START-HERE-KO.txt")
+          copy_crlf("windows/FEEDBACK-KO.txt", wdir / "FEEDBACK-KO.txt")
+          shutil.copy2("tools/trends.html", wdir / "trends.html")
+          for lic in ["BeatVernier.txt", "GCC.txt", "Hangul-OFL.txt", "MinGW-w64.txt"]:
+              shutil.copy2(out / "licenses" / lic, wdir / "licenses" / lic)
+          make_zip(wdir, dist / f"BeatVernier-{ver}-Windows-x64.zip")
+
+          # Standard VST3 ZIP
+          vdir = stage / f"BeatVernier-{ver}-VST3-Windows-x64"
+          (vdir / "BeatVernier.vst3/Contents/x86_64-win").mkdir(parents=True, exist_ok=True)
+          (vdir / "licenses").mkdir(parents=True, exist_ok=True)
+          shutil.copy2(
+              out / "BeatVernier.vst3/Contents/x86_64-win/BeatVernier.vst3",
+              vdir / "BeatVernier.vst3/Contents/x86_64-win/BeatVernier.vst3",
+          )
+          copy_crlf("windows/Install-VST3.cmd", vdir / "Install-VST3.cmd")
+          copy_crlf("windows/VST3-KO.txt", vdir / "VST3-KO.txt")
+          shutil.copy2("tools/trends.html", vdir / "trends.html")
+          for lic in sorted((out / "licenses").glob("*.txt")):
+              shutil.copy2(lic, vdir / "licenses" / lic.name)
+          make_zip(vdir, dist / f"BeatVernier-{ver}-VST3-Windows-x64.zip")
+
+          # Legacy BeatVernier Click VST3 ZIP
+          cdir = stage / f"BeatVernier-Click-{ver}-Windows-x64"
+          (cdir / "BeatVernierClick.vst3/Contents/x86_64-win").mkdir(parents=True, exist_ok=True)
+          (cdir / "licenses").mkdir(parents=True, exist_ok=True)
+          shutil.copy2(
+              out / "BeatVernierClick.vst3/Contents/x86_64-win/BeatVernierClick.vst3",
+              cdir / "BeatVernierClick.vst3/Contents/x86_64-win/BeatVernierClick.vst3",
+          )
+          cmd = pathlib.Path("windows/Install-VST3.cmd").read_text(encoding="utf-8")
+          cmd = cmd.replace("BeatVernier.vst3", "BeatVernierClick.vst3")
+          cmd = cmd.replace("echo Installed.", f"echo BeatVernier Click {ver} installed.")
+          cmd = cmd.replace("\r\n", "\n").replace("\n", "\r\n")
+          (cdir / "Install-VST3.cmd").write_bytes(cmd.encode("utf-8"))
+          copy_crlf("windows/Click-KO.txt", cdir / "Click-KO.txt")
+          shutil.copy2("tools/trends.html", cdir / "trends.html")
+          for lic in sorted((out / "licenses").glob("*.txt")):
+              shutil.copy2(lic, cdir / "licenses" / lic.name)
+          make_zip(cdir, dist / f"BeatVernier-Click-{ver}-Windows-x64.zip")
+          PY
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: assets-windows
+          path: dist/*
+
+  macos:
+    name: macOS Universal (DMG + ZIP)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build macOS standalone app and VST3 DMG
+        run: |
+          bash macos/build.command
+          bash macos/vst3.command
+
+      - name: Test timing and audio routing
+        run: |
+          for t in timing onset playback duplex export pixels; do
+            clang++ -O2 -std=c++20 -I. -DBV_PIXEL "tests/$t.cpp" -o "build/mac/$t"
+            "build/mac/$t"
+          done
+
+      - name: Stage macOS release assets
+        run: |
+          set -euo pipefail
+          VER="${RELEASE_TAG#v}"
+          mkdir -p dist
+          cp build/mac/BeatVernier.dmg dist/BeatVernier.dmg
+          cp build/mac/BeatVernier-macOS.zip "dist/BeatVernier-${VER}-macOS-Universal.zip"
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: assets-macos
+          path: dist/*
+
+  linux:
+    name: Linux x86-64
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build pkg-config \
+            libgtk-3-dev libfreetype-dev libfontconfig-dev libasound2-dev \
+            libjack-jackd2-dev libpulse-dev libgl-dev libx11-dev libx11-xcb-dev \
+            libxcb1-dev libxi-dev libxext-dev libxrender-dev libxrandr-dev \
+            libxfixes-dev libxcursor-dev
+
+      - name: Configure, build, and test Linux targets
+        run: |
+          cmake -S . -B build/pixel -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel
+          cmake --build build/pixel -j"$(nproc)"
+          ctest --test-dir build/pixel --output-on-failure
+
+      - name: Package Linux tarball
+        run: |
+          set -euo pipefail
+          VER="${RELEASE_TAG#v}"
+          IPLUG="build/pixel/_deps/iplug2"
+          OUT="build/pixel/out"
+          LDIR="build/stage-linux/BeatVernier-${VER}-Linux-x86_64"
+          mkdir -p dist "$LDIR/licenses"
+
+          cp "$OUT/BeatVernier" "$OUT/BeatVernier.clap" "$LDIR/"
+          cp -a "$OUT/BeatVernier.vst3" "$LDIR/"
+          cp LICENSE "$LDIR/LICENSE"
+          cp docs/Hangul-OFL.txt "$LDIR/licenses/Hangul-OFL.txt"
+          cp "$IPLUG/LICENSE.txt" "$LDIR/licenses/iPlug2.txt"
+          cp "$IPLUG/Dependencies/IPlug/RTAudio/LICENSE" "$LDIR/licenses/RTAudio.txt"
+          cp "$IPLUG/Dependencies/IPlug/CLAP_SDK/LICENSE" "$LDIR/licenses/CLAP_SDK.txt"
+          cp "$IPLUG/Dependencies/IPlug/CLAP_HELPERS/LICENSE" "$LDIR/licenses/CLAP_HELPERS.txt"
+          cp "$IPLUG/Dependencies/IPlug/VST3_SDK/base/LICENSE.txt" "$LDIR/licenses/base.txt"
+          cp "$IPLUG/Dependencies/IPlug/VST3_SDK/pluginterfaces/LICENSE.txt" "$LDIR/licenses/pluginterfaces.txt"
+          cp "$IPLUG/Dependencies/IPlug/VST3_SDK/public.sdk/LICENSE.txt" "$LDIR/licenses/public.sdk.txt"
+          cp "$IPLUG/Dependencies/IGraphics/NanoSVG/LICENSE.txt" "$LDIR/licenses/NanoSVG.txt"
+          cp "$IPLUG/Dependencies/IGraphics/NanoVG/LICENSE.txt" "$LDIR/licenses/NanoVG.txt"
+
+          python3 - <<'PY'
+          import os, pathlib, re
+
+          ver = os.environ["RELEASE_TAG"].removeprefix("v")
+          iplug = pathlib.Path("build/pixel/_deps/iplug2")
+          lic_dir = pathlib.Path(f"build/stage-linux/BeatVernier-{ver}-Linux-x86_64/licenses")
+
+          rtmidi_text = (iplug / "Dependencies/IPlug/RTMidi/RtMidi.h").read_text(encoding="utf-8")
+          m = re.match(r"(/\*{2,}/.*?\*/(?:\s*/\*{2,}/)?)", rtmidi_text, re.S)
+          assert m, "Failed to extract RtMidi license header"
+          (lic_dir / "RtMidi.txt").write_text(m.group(1) + "\n", encoding="utf-8")
+
+          swell_text = (iplug / "WDL/swell/swell.h").read_text(encoding="utf-8")
+          m2 = re.match(r"(/\*.*?\*/)", swell_text, re.S)
+          assert m2, "Failed to extract WDL/SWELL license header"
+          (lic_dir / "WDL.txt").write_text(m2.group(1) + "\n", encoding="utf-8")
+          PY
+
+          chmod 0644 "$LDIR/licenses/"* "$LDIR/LICENSE"
+          chmod 0755 "$LDIR/BeatVernier" "$LDIR/BeatVernier.clap" "$LDIR/BeatVernier.vst3/Contents/x86_64-linux/BeatVernier.so"
+          chmod 0755 "$LDIR" "$LDIR/licenses" "$LDIR/BeatVernier.vst3" "$LDIR/BeatVernier.vst3/Contents" "$LDIR/BeatVernier.vst3/Contents/x86_64-linux"
+          tar -czf "dist/BeatVernier-${VER}-Linux-x86_64.tar.gz" -C build/stage-linux "BeatVernier-${VER}-Linux-x86_64"
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: assets-linux
+          path: dist/*
+
+  publish:
+    name: Publish GitHub Release
+    runs-on: ubuntu-24.04
+    needs: [windows, macos, linux]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: assets-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate and verify SHA-256 checksums
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum * > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TITLE: ${{ github.event_name == 'workflow_dispatch' && inputs.title || '' }}
+          INPUT_PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || '' }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO_NAME: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          VER="${RELEASE_TAG#v}"
+
+          if [ -n "$INPUT_TITLE" ]; then
+            TITLE="$INPUT_TITLE"
+          elif [[ "$VER" =~ ^([0-9]+\.[0-9]+)\.0-rc([0-9]+)$ ]]; then
+            TITLE="BeatVernier ${BASH_REMATCH[1]} RC${BASH_REMATCH[2]}"
+          else
+            TITLE="BeatVernier ${VER}"
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            IS_PRERELEASE="$INPUT_PRERELEASE"
+          elif [[ "$RELEASE_TAG" == *-* ]]; then
+            IS_PRERELEASE="true"
+          else
+            IS_PRERELEASE="false"
+          fi
+
+          NOTES_FILE="docs/releases/${RELEASE_TAG}.md"
+          if [ ! -f "$NOTES_FILE" ]; then
+            NOTES_FILE="/tmp/release-notes.md"
+            BASE_URL="https://github.com/${REPO_NAME}/releases/download/${RELEASE_TAG}"
+            cat > "$NOTES_FILE" <<EOF
+          베이스를 치면 박자보다 얼마나 빠르거나 늦었는지 바로 확인할 수 있어요.  
+          Play a note and see how early or late you are in milliseconds.
+
+          ## 🐇 앱 다운로드 · Download
+
+          | 다운로드 · Download | 설명 · Description |
+          | --- | --- |
+          | **[Windows 10 / 11 · x64 (\`BeatVernier-Setup.exe\`)](${BASE_URL}/BeatVernier-Setup.exe)** | 한영 통합 설치기 (독립 앱 + VST3) / Bilingual installer (standalone + VST3) |
+          | **[macOS 12+ · Intel / Apple Silicon (\`BeatVernier.dmg\`)](${BASE_URL}/BeatVernier.dmg)** | Universal 앱 + VST3 (AU 미포함) / Universal app + VST3 (no AU) |
+          | **[Linux · x86-64](${BASE_URL}/BeatVernier-${VER}-Linux-x86_64.tar.gz)** | 독립 앱 + CLAP + VST3 / Standalone + CLAP + VST3 |
+
+          <details>
+          <summary>포터블 ZIP 및 구형 BeatVernier Click · Portable ZIPs & legacy BeatVernier Click</summary>
+
+          - [Windows x64 포터블 ZIP](${BASE_URL}/BeatVernier-${VER}-Windows-x64.zip)
+          - [Windows x64 VST3 ZIP](${BASE_URL}/BeatVernier-${VER}-VST3-Windows-x64.zip)
+          - [macOS Universal 앱 ZIP](${BASE_URL}/BeatVernier-${VER}-macOS-Universal.zip)
+          - [Windows x64 BeatVernier Click ZIP](${BASE_URL}/BeatVernier-Click-${VER}-Windows-x64.zip)
+
+          </details>
+
+          ## 도움말 · Help
+
+          [한국어 사용법](https://github.com/${REPO_NAME}/blob/${RELEASE_TAG}/README.md) · [English guide](https://github.com/${REPO_NAME}/blob/${RELEASE_TAG}/README.en.md) · [문제 신고 · Report an issue](https://github.com/${REPO_NAME}/issues/new) · [SHA-256](${BASE_URL}/SHA256SUMS.txt)
+          EOF
+          fi
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/* --clobber
+            gh release edit "$RELEASE_TAG" \
+              --title "$TITLE" \
+              --notes-file "$NOTES_FILE" \
+              --prerelease="$IS_PRERELEASE"
+          else
+            FLAGS=()
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              FLAGS+=(--prerelease)
+            fi
+            gh release create "$RELEASE_TAG" dist/* \
+              --target "$TARGET_SHA" \
+              --title "$TITLE" \
+              --notes-file "$NOTES_FILE" \
+              "${FLAGS[@]}"
+          fi
