@@ -1,6 +1,6 @@
-# BeatVernier 1.0.0-rc1 macOS 빌드 키트
+# BeatVernier 1.0.0-rc2 macOS 빌드 키트
 
-macOS 12 이상 및 최신 Xcode Command Line Tools가 필요합니다. Apple Silicon과 Intel용 코드를 한 앱에 담습니다. 이 키트에는 소스와 빌드 스크립트가 들어 있습니다. 1.0 RC1은 Mac에서 빌드 확인이 필요합니다. 실제 마이크와 오인페 동작은 검증 전입니다.
+macOS 12 이상에서 [DMG 설치 안내](Install.txt)를 따르세요. Apple Silicon과 Intel을 지원합니다. 직접 빌드하는 경우에만 아래 1~2단계가 필요합니다. VST3 빌드는 [빌드 안내](../docs/build.md)를 참고하세요. 실제 마이크와 오인페 동작은 검증 전입니다.
 
 1. 압축을 풀고 터미널에서 압축을 푼 폴더로 이동합니다. 개발 도구가 없다면 `xcode-select --install`로 설치합니다.
 2. `bash macos/build.command`를 실행합니다. 컴파일 후 로컬 서명과 두 아키텍처 확인을 거쳐 Finder에서 `build/mac/BeatVernier.app`을 선택합니다. Apple 공증을 거치지 않은 로컬 빌드입니다.
@@ -26,7 +26,7 @@ macOS 12 이상 및 최신 Xcode Command Line Tools가 필요합니다. Apple Si
 - 타점은 `~/Library/Logs/BeatVernier/hits-0.7.csv`에 누적 기록합니다. 원음은 저장하지 않습니다. 장치를 변경하거나 연결을 해제할 때는 먼저 연습을 멈춥니다.
 - 이 키트는 독립 앱용입니다. macOS용 DAW 플러그인은 포함하지 않습니다.
 
-## 1.0 RC1 연습 설정과 기록
+## 1.0 RC2 연습 설정과 기록
 
 1. 하단에서 SWING을 선택하고 설정 → 리듬에서 SWING의 −와 +로 55~67%를 고릅니다. 가운데를 누르면 정확한 2:1로 돌아갑니다. 120 BPM에서 60%는 박 시작 후 300ms, 2:1은 약 333ms입니다. 클릭 패턴도 판정을 따라가게 하려면 상단 박 선택을 해제하고 FOLLOW GRID를 고릅니다.
 2. TARGET은 −15~+15ms입니다. 양수면 늦게, 음수면 일찍 치는 연습입니다. Shift를 누르면 5ms씩 바뀌고 가운데를 누르면 0으로 돌아갑니다. 클릭과 장치 보정은 유지됩니다. +10ms에서 10ms 늦게 친 음은 0ms로 표시됩니다. 첫 음 기준 모드는 첫 음을 기준점으로 두고 다음 음부터 목표를 적용합니다.

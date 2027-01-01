@@ -3,7 +3,7 @@
 #import <CoreAudio/CoreAudio.h>
 #include "Duplex.h"
 #include "ui/Editor.h"
-#include "ui/PixelView.h"
+#include "PixelHost.h"
 
 namespace {
 template<class T>
@@ -14,7 +14,7 @@ bool readProperty(AudioObjectID device,AudioObjectPropertySelector key,T& value,
   return !AudioObjectGetPropertyData(device,&addr,0,nullptr,&bytes,&value) && bytes==sizeof value;
 }
 
-struct App : bvui::PixelView {
+struct App : mac::PixelHost {
   mac::Duplex audio;
   AudioDeviceID device=0;
   AudioDeviceIOProcID callback=nullptr;
@@ -23,55 +23,16 @@ struct App : bvui::PixelView {
   NSString* profile=nil;
   FILE* log=nullptr;
   NSString* folder;
-  NSString* exportFolder;
-  NSString* lastExportFile=nil;
-  App(bv::Input& stream,bv::Settings& config):PixelView(stream,config),audio(stream) {
+  App(bv::Input& stream,bv::Settings& config):PixelHost(stream,config,"macOS CoreAudio"),audio(stream) {
     isStandalone=coreAudio=true;
-    exportSupported=true;
-    exportHasFolder=true;
     settings.selectMic(true);
     setStatusText("COREAUDIO");
     lang=[[NSUserDefaults standardUserDefaults] boolForKey:@"ko"] ? bvui::Lang::Ko : bvui::Lang::En;
     folder=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Logs/BeatVernier"];
-    exportFolder=[folder stringByAppendingPathComponent:@"Exports"];
     [[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
-    [[NSFileManager defaultManager] createDirectoryAtPath:exportFolder withIntermediateDirectories:YES attributes:nil error:nil];
     log=fopen([[folder stringByAppendingPathComponent:@"hits-0.7.csv"] fileSystemRepresentation],"a");
     if (log && ftell(log)==0) fprintf(log,"unix_time,take,sample,step,delta_ms,reference,bpm,division,channel,offset_ms,grid_name\n");
     selectDevice();
-  }
-  bool onExport(bv::ExportFormat fmt) override {
-    if (totalCount<=0) return false;
-    NSDateFormatter* df=[NSDateFormatter new];
-    df.dateFormat=@"yyyy-MM-dd HH:mm:ss";
-    NSDate* now=[NSDate date];
-    std::string stamp=[[df stringFromDate:now] UTF8String];
-    df.dateFormat=@"yyyyMMdd-HHmmss-SSS";
-    std::string fileStamp=[[df stringFromDate:now] UTF8String];
-    const auto& session=makeExportSession(stamp,"macOS CoreAudio");
-    std::string body=bv::formatExport(session,fmt);
-    if (body.empty()) return false;
-    if (fmt==bv::ExportFormat::AiClipboard) {
-      NSString* nsBody=[NSString stringWithUTF8String:body.c_str()];
-      if (!nsBody) return false;
-      NSPasteboard* pb=[NSPasteboard generalPasteboard];
-      [pb clearContents];
-      return [pb setString:nsBody forType:NSPasteboardTypeString];
-    }
-    [[NSFileManager defaultManager] createDirectoryAtPath:exportFolder withIntermediateDirectories:YES attributes:nil error:nil];
-    NSString* name=[NSString stringWithUTF8String:bv::makeFilename(fileStamp,session,fmt).c_str()];
-    NSString* path=[exportFolder stringByAppendingPathComponent:name];
-    NSData* data=[NSData dataWithBytes:body.data() length:body.size()];
-    BOOL ok=[data writeToFile:path atomically:YES];
-    if (ok) lastExportFile=path;
-    return ok;
-  }
-  void onOpenExports() override {
-    if (lastExportFile && [[NSFileManager defaultManager] fileExistsAtPath:lastExportFile]) {
-      [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:lastExportFile]]];
-    } else {
-      [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:exportFolder]];
-    }
   }
   void save() {
     if (!profile) return;
@@ -201,19 +162,6 @@ struct App : bvui::PixelView {
     if (redraw) draw();
     return redraw;
   }
-  void paint(CGContextRef context,CGRect rect) {
-    std::vector<uint32_t> rgb(canvas.pixels.size());
-    for (size_t i=0;i<rgb.size();++i) rgb[i]=pixel::palette[canvas.pixels[i]];
-    auto space=CGColorSpaceCreateDeviceRGB();
-    auto data=CGDataProviderCreateWithData(nullptr,rgb.data(),rgb.size()*4,nullptr);
-    auto bitmap=CGImageCreate(640,360,8,32,2560,space,
-      kCGBitmapByteOrder32Host|uint32_t(kCGImageAlphaNoneSkipFirst),data,nullptr,false,kCGRenderingIntentDefault);
-    CGContextSetInterpolationQuality(context,kCGInterpolationNone);
-    CGContextDrawImage(context,rect,bitmap);
-    CGImageRelease(bitmap);
-    CGDataProviderRelease(data);
-    CGColorSpaceRelease(space);
-  }
   ~App() { stop(); save(); if(log) fclose(log); }
 };
 App* app;
@@ -266,7 +214,7 @@ int main() {
       styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable|NSWindowStyleMaskMiniaturizable
       backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed=NO;
-    window.title=@"BeatVernier 1.0.0-rc1";
+    window.title=@"BeatVernier 1.0.0-rc2";
     window.contentMinSize=NSMakeSize(640,360);
     BeatView* view=[[BeatView alloc] initWithFrame:window.contentView.bounds];
     window.contentView=view;
