@@ -1,6 +1,6 @@
 # BeatVernier
 
-[한국어](README.md) · **English** · **1.0**
+[한국어](README.md) · **English** · **1.0** · [Use and redistribution](#license)
 
 BeatVernier is a practice tool for bass players. Play a note and it shows how early or late you were. There is a standalone app and a VST3 plug-in for Windows and macOS, plus Linux builds.
 
@@ -97,4 +97,15 @@ Thanks to Jakob Abeßer and Fraunhofer IDMT for publishing the [IDMT-SMT-Bass-Si
 
 </details>
 
-[Apache 2.0](LICENSE) · [Korean font license](docs/Hangul-OFL.txt)
+## License
+
+**Individuals and businesses can use BeatVernier for free.** Paid lessons, performances, commercial recordings, monetized videos and use as a plug-in in a paid DAW are allowed. You can sell your work and keep your earnings.
+
+**Changes published under the [BeatVernier Source-Available License](LICENSE) after v1.0** may be studied, modified and shared for free. Include the license and applicable notices when redistributing, and identify your changes.
+
+Separate permission from the rights holders is required to:
+
+- Sell or charge for access to the covered software, including modified versions.
+- Include covered code or plug-ins in a commercial software product, device or online service offered to others.
+
+[BeatVernier 1.0](https://github.com/beomsangkim/BeatVernier/releases/tag/v1.0) and material carried over from that release remain available under [Apache 2.0](licenses/Apache-2.0.txt). The [Korean font](docs/Hangul-OFL.txt) and third-party components retain their own licenses.

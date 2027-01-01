@@ -9,7 +9,7 @@ include(cmake/FetchSource.cmake)
 fetch_vst_interfaces("build/mac")
 CMAKE
 cmake -P "$out/interfaces.cmake"
-cp LICENSE docs/Hangul-OFL.txt "$vst/Resources/"
+cp LICENSE licenses/Apache-2.0.txt docs/Hangul-OFL.txt "$vst/Resources/"
 cp "$out/pluginterfaces/LICENSE.txt" "$vst/Resources/VST3.txt"
 cp macos/Info.plist "$vst/Info.plist"
 plutil -replace CFBundlePackageType -string BNDL "$vst/Info.plist"

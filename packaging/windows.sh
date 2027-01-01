@@ -7,6 +7,7 @@ out=$build/out
 sdk=$(sed -n 's/^BV_VST3_SDK:PATH=//p' "$build/CMakeCache.txt")
 doc=${MINGW_DOC:-/usr/share/doc}
 mkdir -p "$out/licenses"
+cp licenses/Apache-2.0.txt "$out/licenses/"
 cp LICENSE "$out/licenses/BeatVernier.txt"
 cp docs/Hangul-OFL.txt "$out/licenses/"
 cp "$sdk/pluginterfaces/LICENSE.txt" "$out/licenses/VST3-interfaces.txt"

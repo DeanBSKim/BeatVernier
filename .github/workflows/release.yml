@@ -96,7 +96,7 @@ jobs:
           copy_crlf("windows/START-HERE-KO.txt", wdir / "START-HERE-KO.txt")
           copy_crlf("windows/FEEDBACK-KO.txt", wdir / "FEEDBACK-KO.txt")
           shutil.copy2("tools/trends.html", wdir / "trends.html")
-          for lic in ["BeatVernier.txt", "GCC.txt", "Hangul-OFL.txt", "MinGW-w64.txt"]:
+          for lic in ["BeatVernier.txt", "Apache-2.0.txt", "GCC.txt", "Hangul-OFL.txt", "MinGW-w64.txt"]:
               shutil.copy2(out / "licenses" / lic, wdir / "licenses" / lic)
           make_zip(wdir, dist / f"BeatVernier-{ver}-Windows-x64.zip")
 
@@ -207,6 +207,7 @@ jobs:
           cp "$OUT/BeatVernier" "$OUT/BeatVernier.clap" "$LDIR/"
           cp -a "$OUT/BeatVernier.vst3" "$LDIR/"
           cp LICENSE "$LDIR/LICENSE"
+          cp licenses/Apache-2.0.txt "$LDIR/licenses/"
           cp docs/Hangul-OFL.txt "$LDIR/licenses/Hangul-OFL.txt"
           cp "$IPLUG/LICENSE.txt" "$LDIR/licenses/iPlug2.txt"
           cp "$IPLUG/Dependencies/IPlug/RTAudio/LICENSE" "$LDIR/licenses/RTAudio.txt"

@@ -197,6 +197,7 @@ Section "Uninstall"
     RMDir "$LOCALAPPDATA\Programs\Common\VST3\BeatVernier.vst3\Contents"
     RMDir "$LOCALAPPDATA\Programs\Common\VST3\BeatVernier.vst3"
   ${EndIf}
+  Delete "$INSTDIR\licenses\Apache-2.0.txt"
   Delete "$INSTDIR\licenses\BeatVernier.txt"
   Delete "$INSTDIR\licenses\Hangul-OFL.txt"
   Delete "$INSTDIR\licenses\GCC.txt"
